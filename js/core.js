@@ -19,6 +19,15 @@ export function dartLabel(code) {
 
 export const isDouble = (code) => code[0] === 'D';
 
+/** Numbers clockwise from the top of the board. */
+export const BOARD_ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+
+/** Cricket marks for a dart on a given number (S=1, D=2, T=3). */
+export function marksOn(code, n) {
+  if (code === 'M' || Number(code.slice(1)) !== n) return 0;
+  return code[0] === 'T' ? 3 : code[0] === 'D' ? 2 : 1;
+}
+
 /** Which double (code) a dart is "at" when this score is left, or null. */
 export function doubleFor(remaining) {
   if (remaining === 50) return 'D25';

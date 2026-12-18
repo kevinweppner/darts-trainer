@@ -4,10 +4,19 @@ A personal darts training app that installs on an Android phone. It's a plain HT
 
 ## What's in it
 - **X01 practice** (301/501/701): double-out, bust rules, checkout routes, averages, first-9, darts at double
+- **Vs bot**: match play against a computer opponent, levels 40–75 (its 3-dart average), 1 leg / best of 3 / best of 5
 - **Treble drill**: 10 or 20 visits at T20/T19/T18/T17
 - **Doubles round the clock**: D1–D20, then Bull
+- **Bob's 27**: doubles pressure drill
+- **Cricket practice**: close 15–20 and Bull in as few darts as possible (MPR)
 - **Checkout practice**: random finishes in a range you pick, 3 visits each
-- **Stats**: progress charts, hit rate on every double, personal bests, history, backup export/import
+- **121 ladder**: up one on a checkout, down one on a miss
+- **Daily routine**: your own list of drills that run one after another
+- **Goals & streak**: targets with progress bars, practice streak and a 4-week calendar
+- **Stats**: progress charts, dartboard heatmap, hit rate on every double, bot record, personal bests, history, backup export/import
+
+### How the bot works
+`js/bot.js` throws simulated darts at a real board layout with a random spread. The spread for each level is calibrated so the bot's 501 match average matches the level. The bot's visits are stored with each match, so your history never changes later.
 
 All data stays on the phone (browser localStorage). Use **Stats → Export backup** now and then.
 
