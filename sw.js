@@ -1,6 +1,6 @@
 // Offline support: serve from cache, refresh the cache in the background.
 // Bump VERSION when you change files to force a clean cache.
-const VERSION = 'darts-v3';
+const VERSION = 'darts-v4';
 const FILES = [
   './',
   'index.html',
@@ -13,7 +13,6 @@ const FILES = [
   'js/chart.js',
   'js/bot.js',
   'js/board.js',
-  'js/plan.js',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/maskable-512.png',

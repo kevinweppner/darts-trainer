@@ -223,41 +223,16 @@ p { margin: .4rem 0; }
 .tile-d { font-size: .78rem; line-height: 1.3; }
 .card.link { display: block; margin: .6rem 0 0; }
 .card-t { font-weight: 650; margin-bottom: .15rem; }
-.routine-card { display: flex !important; align-items: center; justify-content: space-between; gap: .75rem; }
+.row-card { display: flex !important; align-items: center; justify-content: space-between; gap: .75rem; }
 .go { background: var(--accent); color: var(--accent-ink); font-weight: 700; border-radius: 10px; padding: .45rem .8rem; white-space: nowrap; font-size: .9rem; }
 .seg.wrap { flex-wrap: wrap; }
 .seg.wrap .seg-b { flex: 1 0 22%; }
 .seg.modes .seg-b { flex: 1 0 45%; text-align: left; padding: .55rem .6rem; font-size: .88rem; }
 
-/* goals & streak */
-.goal { margin-top: .6rem; }
-.goal-h { display: flex; justify-content: space-between; gap: .5rem; font-size: .88rem; margin-bottom: .3rem; }
-.goal-h span:first-child { color: var(--muted); }
-.goal.done .progress div { background: var(--gold); }
-.progress.wide { max-width: none; margin: 0; height: 8px; }
-.goal-card { position: relative; padding-right: 3rem; }
-.goal-card .goal { margin-top: 0; }
-.goal-card .del { position: absolute; right: .6rem; top: 50%; transform: translateY(-50%); }
-.streak { display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap; }
-.streak-v { font-size: 2rem; font-weight: 800; }
-.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: .75rem; }
-.cal-d { aspect-ratio: 1; border-radius: 5px; background: var(--surface-2); }
-.cal-d.on { background: var(--accent); }
-.cal-d.today { box-shadow: inset 0 0 0 2px var(--text); }
-.cal-l { display: flex; justify-content: space-between; margin-top: .3rem; }
 .input { width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: .8rem 1rem; color: var(--text); font: inherit; font-size: 1.1rem; }
 .mini { border: 0; background: var(--surface-2); border-radius: 8px; width: 34px; height: 34px; color: var(--muted); font-weight: 700; }
 .mini:disabled { opacity: .3; }
 
-/* routine */
-.steps { display: grid; gap: .4rem; }
-.step { display: grid; grid-template-columns: 28px 1fr auto auto auto; align-items: center; gap: .4rem; background: var(--surface); border-radius: 12px; padding: .55rem .6rem; }
-.step-n { width: 26px; height: 26px; border-radius: 99px; background: var(--surface-2); display: grid; place-items: center; font-size: .8rem; font-weight: 700; }
-.step-t { display: grid; min-width: 0; }
-.step.now { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.step.past { opacity: .55; }
-.step.past .step-n { background: var(--accent); color: var(--accent-ink); }
-.routine-chip { align-self: center; font-size: .75rem; color: var(--accent); background: color-mix(in oklab, var(--accent) 15%, transparent); border-radius: 99px; padding: .15rem .7rem; }
 
 /* vs bot */
 .duel { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }

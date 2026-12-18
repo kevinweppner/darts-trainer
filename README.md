@@ -13,8 +13,6 @@ A personal darts training app that installs on an Android phone. It's a plain HT
 - **Halve-It**: 8 rounds (20, 16, any double, 17, any treble, 18, 19, Bull); a round with no hits halves your score
 - **Checkout practice**: random finishes in a range you pick, 3 visits each
 - **121 ladder**: up one on a checkout, down one on a miss
-- **Daily routine**: your own list of drills that run one after another
-- **Goals & streak**: targets with progress bars, practice streak and a 4-week calendar
 - **Stats**: progress charts, dartboard heatmap, hit rate on every double, bot record, personal bests, history, backup export/import
 
 ### How the bot works

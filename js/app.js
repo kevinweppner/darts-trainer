@@ -1,17 +1,15 @@
 import { dartLabel, checkoutRoute, isCheckable, replayLeg } from './core.js';
 import * as store from './store.js';
-import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, dayKey, HALVE_ROUNDS, halvePoints } from './stats.js';
+import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, HALVE_ROUNDS, halvePoints } from './stats.js';
 import { lineChart } from './chart.js';
 import { heatmap } from './board.js';
 import { BOT_LEVELS, sigmaFor } from './bot.js';
-import * as plan from './plan.js';
 
 const app = document.getElementById('app');
 let actions = {};
 let mod = 'S'; // dart pad modifier: S / D / T
 let wakeLock = null;
 let inPlay = false;
-let routineCtx = null; // today's routine run, when the open session is its current step
 
 // ---------- small helpers ----------
 
@@ -96,13 +94,10 @@ function route() {
   actions = {};
   mod = 'S';
   inPlay = false;
-  routineCtx = null;
   releaseWake();
   window.scrollTo(0, 0);
   if (!a) return home();
   if (a === 'stats') return statsView();
-  if (a === 'routine') return routineView();
-  if (a === 'goals') return goalsView();
   if (a === 'session' && b) return sessionView(b);
   if (MODES[a]) return b === 'play' ? playView(a) : setupView(a);
   home();
@@ -307,41 +302,6 @@ function padHTML(locked, quick = []) {
   </div>`;
 }
 
-// ---------- routine flow ----------
-
-function startRoutineStep(run) {
-  const steps = plan.getRoutine();
-  const step = steps[run.idx];
-  const active = store.getActive(step.mode);
-  if (active) closeSession(step.mode, active);
-  const s = createSession(step.mode, fillValues(step.mode, step.vals));
-  run.ids[run.idx] = s.id;
-  plan.saveRun(run);
-  go(`#/${step.mode}/play`);
-}
-
-function advanceRoutine() {
-  const run = plan.getRun();
-  const steps = plan.getRoutine();
-  if (!run) return go('#/routine');
-  run.idx++;
-  if (run.idx >= steps.length) {
-    run.completed = true;
-    plan.saveRun(run);
-    toast('Routine complete! 💪', 'good');
-    return go('#/routine');
-  }
-  plan.saveRun(run);
-  startRoutineStep(run);
-}
-
-function nextStepLabel() {
-  if (!routineCtx) return '';
-  const steps = plan.getRoutine();
-  const next = steps[routineCtx.idx + 1];
-  return next ? `Next: ${MODES[next.mode].title}` : 'Finish routine';
-}
-
 // ---------- play screens ----------
 
 function playView(mode) {
@@ -352,18 +312,14 @@ function playView(mode) {
   }
   inPlay = true;
   requestWake();
-  const run = plan.getRun();
-  routineCtx = run && !run.completed && run.ids[run.idx] === s.id ? run : null;
   const P = PLAY[mode];
 
   const render = () => {
     const a = analyze(s);
     const v = P.view(s, a);
-    const steps = routineCtx ? plan.getRoutine().length : 0;
     app.innerHTML = `<div class="play">
       ${bar(v.title, `<button class="text-btn" data-act="end">End</button>`)}
       <main class="play-main">
-        ${routineCtx ? `<div class="routine-chip">Routine · step ${routineCtx.idx + 1} of ${steps}</div>` : ''}
         ${v.body}
       </main>
       ${padHTML(!!v.overlay, v.quick || [])}
@@ -386,8 +342,7 @@ function playView(mode) {
 
   const finish = () => {
     closeSession(mode, s);
-    if (routineCtx) advanceRoutine();
-    else go(s.darts.length ? `#/session/${s.id}` : '#/');
+    go(s.darts.length ? `#/session/${s.id}` : '#/');
   };
 
   actions = {
@@ -404,7 +359,7 @@ function playView(mode) {
     },
     end: () => {
       const finished = analyze(s).finished;
-      if (s.darts.length && !finished && !confirm(routineCtx ? 'End this step and move on? Your darts are saved.' : 'End this session? Your darts so far are saved.')) return;
+      if (s.darts.length && !finished && !confirm('End this session? Your darts so far are saved.')) return;
       finish();
     },
     done: finish,
@@ -419,9 +374,7 @@ function playView(mode) {
 }
 
 function finishedOverlay(title, statsHtml, extra = '') {
-  const buttons = routineCtx
-    ? `<button class="btn primary" data-act="done">${nextStepLabel()}</button>`
-    : `<button class="btn primary" data-act="again">Play again</button><button class="btn" data-act="done">Done</button>`;
+  const buttons = `<button class="btn primary" data-act="again">Play again</button><button class="btn" data-act="done">Done</button>`;
   return `<h2>${title}</h2>
     <div class="stats">${statsHtml}</div>
     ${extra}
@@ -493,7 +446,7 @@ const PLAY = {
           <div class="stats">${stat('Session avg', fmtNum(a.avg3))}${stat('Legs won', a.legsWon)}${stat('Doubles', a.dblA ? `${a.dblH}/${a.dblA}` : '–')}</div>
           <div class="actions">
             <button class="btn primary" data-act="nextLeg">Next leg</button>
-            <button class="btn" data-act="done">${routineCtx ? `Finish · ${nextStepLabel()}` : 'Finish session'}</button>
+            <button class="btn" data-act="done">Finish session</button>
             <button class="btn ghost" data-act="undo">⌫ Undo last dart</button>
           </div>`;
       }
@@ -861,22 +814,8 @@ function bustToast(cur) {
 // ---------- home ----------
 
 function home() {
-  const { month, week, ever } = allAggregates();
-  const st = plan.streaks(ever.days);
+  const { month, week } = allAggregates();
   const standalone = matchMedia('(display-mode: standalone)').matches;
-
-  const run = plan.getRun();
-  const steps = plan.getRoutine();
-  const routineCard = `<a class="card link routine-card" href="#/routine">
-    <div><div class="card-t">📋 Daily routine</div>
-    <div class="muted small">${run?.completed ? 'Done for today ✓' : run ? `Step ${run.idx + 1} of ${steps.length}: ${MODES[steps[run.idx].mode].title}` : steps.map((x) => MODES[x.mode].title).join(' → ')}</div></div>
-    <span class="go">${run?.completed ? '✓' : run ? 'Continue' : 'Start'}</span></a>`;
-
-  const goals = plan.getGoals();
-  const vals = plan.metricValues({ month, week, ever });
-  const goalsCard = goals.length
-    ? `<a class="card link" href="#/goals"><div class="card-t">🏁 Goals</div>${goals.slice(0, 3).map((g) => goalBar(g, vals[g.metric], true)).join('')}</a>`
-    : `<a class="card link routine-card" href="#/goals"><div><div class="card-t">🏁 Goals</div><div class="muted small">Set a target, like a 60 average or 40% on doubles.</div></div><span class="go">Add</span></a>`;
 
   const tiles = GROUPS.map(([g, label]) => `
     <h2 class="section-h">${label}</h2>
@@ -894,165 +833,15 @@ function home() {
       <div class="stats">
         ${stat('3-dart avg', fmtNum(month.avg3))}
         ${stat('Doubles', fmtPct(month.dblPct), month.dblA ? `${month.dblH}/${month.dblA}` : '')}
-        ${stat('Streak', `${st.current ? '🔥 ' : ''}${st.current}`, st.practicedToday ? 'days · today ✓' : 'days')}
+        ${stat('This week', week.totalDarts, 'darts')}
       </div>
-      ${routineCard}
-      ${goalsCard}
+      <a class="card link row-card" href="#/stats">
+        <div><div class="card-t">📈 Stats & history</div><div class="muted small">Progress charts, heatmap, doubles, personal bests</div></div>
+        <span class="go">Open</span>
+      </a>
       ${tiles}
-      <h2 class="section-h">Progress</h2>
-      <div class="tiles">
-        <a class="tile" href="#/stats"><span class="tile-i">📈</span><span class="tile-t">Stats & history</span><span class="tile-d">Charts, heatmap, bests</span></a>
-        <a class="tile" href="#/goals"><span class="tile-i">🏁</span><span class="tile-t">Goals & streak</span><span class="tile-d">${week.totalDarts} darts this week</span></a>
-      </div>
       ${standalone ? '' : '<p class="muted small center install">Tip: in Chrome tap ⋮ → <b>Install app</b> to put this on your home screen.</p>'}
     </main>`;
-}
-
-function goalBar(g, current, compact = false) {
-  const m = plan.GOAL_METRICS[g.metric];
-  const { pct, done } = goalProgress(g, current);
-  const fmt = (v) => (v == null ? '–' : `${Number(v).toFixed(m.digits)}${m.unit}`);
-  return `<div class="goal ${done ? 'done' : ''}">
-    <div class="goal-h"><span>${compact ? m.short : m.label}</span><span><b>${fmt(current)}</b> / ${fmt(g.target)}${done ? ' ✓' : ''}</span></div>
-    <div class="progress wide"><div style="width:${Math.round(pct * 100)}%"></div></div>
-  </div>`;
-}
-const goalProgress = plan.goalProgress;
-
-// ---------- routine ----------
-
-function routineView() {
-  let addMode = 'treble';
-  let addVals = fillValues(addMode, {});
-
-  const render = () => {
-    const steps = plan.getRoutine();
-    const run = plan.getRun();
-    let status;
-    if (run?.completed) status = `<div class="card"><div class="card-t">✓ Done for today</div><p class="muted small">Nice work. You can run it again if you like.</p><div class="actions"><button class="btn" data-act="startRun">Run it again</button></div></div>`;
-    else if (run) status = `<div class="card"><div class="card-t">In progress: step ${run.idx + 1} of ${steps.length}</div><p class="muted small">${MODES[steps[run.idx]?.mode]?.title ?? ''}</p><div class="actions row"><button class="btn primary" data-act="continueRun">Continue</button><button class="btn" data-act="stopRun">Stop routine</button></div></div>`;
-    else status = `<div class="card"><p>Run these drills in order. When one finishes, the next one starts.</p><div class="actions"><button class="btn primary" data-act="startRun" ${steps.length ? '' : 'disabled'}>Start routine</button></div></div>`;
-
-    const list = steps.map((st, i) => `
-      <div class="step ${run && !run.completed && i === run.idx ? 'now' : ''} ${run && (run.completed || i < run.idx) ? 'past' : ''}">
-        <span class="step-n">${i + 1}</span>
-        <span class="step-t"><b>${MODES[st.mode].title}</b><span class="muted small">${summarize(st.mode, fillValues(st.mode, st.vals)) || '&nbsp;'}</span></span>
-        <button class="mini" data-act="up" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-        <button class="mini" data-act="down" data-i="${i}" ${i === steps.length - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
-        <button class="mini" data-act="del" data-i="${i}" aria-label="Remove">✕</button>
-      </div>`).join('') || '<p class="muted">No steps yet. Add one below.</p>';
-
-    const modeSeg = Object.entries(MODES).map(([k, m]) => `<button class="seg-b ${addMode === k ? 'on' : ''}" data-act="addMode" data-v="${k}">${m.icon} ${m.title}</button>`).join('');
-
-    app.innerHTML = `${bar('Daily routine')}
-      <main class="page">
-        ${status}
-        <h2>Steps</h2>
-        <div class="steps">${list}</div>
-        <h2>Add a step</h2>
-        <div class="seg wrap modes">${modeSeg}</div>
-        ${optionsHTML(addMode, addVals, 'addOpt')}
-        <div class="actions"><button class="btn" data-act="add">+ Add ${MODES[addMode].title}</button></div>
-        <div class="actions"><button class="btn ghost" data-act="reset">Reset to the default routine</button></div>
-      </main>`;
-  };
-
-  const edit = (fn) => { const steps = plan.getRoutine(); fn(steps); plan.saveRoutine(steps); render(); };
-  actions = {
-    startRun: () => startRun(),
-    continueRun: () => {
-      const run = plan.getRun();
-      const step = plan.getRoutine()[run.idx];
-      const active = store.getActive(step.mode);
-      if (active && active.id === run.ids[run.idx]) go(`#/${step.mode}/play`);
-      else startRoutineStep(run);
-    },
-    stopRun: () => { plan.clearRun(); render(); },
-    up: (d) => edit((s) => { const i = +d.i; [s[i - 1], s[i]] = [s[i], s[i - 1]]; }),
-    down: (d) => edit((s) => { const i = +d.i; [s[i + 1], s[i]] = [s[i], s[i + 1]]; }),
-    del: (d) => edit((s) => s.splice(+d.i, 1)),
-    addMode: (d) => { addMode = d.v; addVals = fillValues(addMode, {}); render(); },
-    addOpt: (d) => { addVals[d.key] = parseOpt(addMode, d.key, d.val); render(); },
-    add: () => { edit((s) => s.push({ mode: addMode, vals: { ...addVals } })); toast(`Added ${MODES[addMode].title}`); },
-    reset: () => { if (confirm('Replace your routine with the default one?')) { plan.saveRoutine(plan.DEFAULT_ROUTINE); render(); } },
-  };
-  render();
-}
-
-function startRun() {
-  const steps = plan.getRoutine();
-  if (!steps.length) return;
-  const run = { date: dayKey(new Date()), idx: 0, ids: [], completed: false };
-  plan.saveRun(run);
-  startRoutineStep(run);
-}
-
-// ---------- goals & streaks ----------
-
-function goalsView() {
-  let metric = 'avg';
-  const render = () => {
-    const agg = allAggregates();
-    const st = plan.streaks(agg.ever.days);
-    const vals = plan.metricValues(agg);
-    const goals = plan.getGoals();
-    const cal = plan.recentDays(agg.ever.days, 28).map((d) => `<span class="cal-d ${d.on ? 'on' : ''} ${d.today ? 'today' : ''}" title="${d.label}"></span>`).join('');
-    const m = plan.GOAL_METRICS[metric];
-    const cur = vals[metric];
-
-    app.innerHTML = `${bar('Goals & streak')}
-      <main class="page">
-        <div class="card">
-          <div class="streak"><span class="streak-v">${st.current ? '🔥' : '🎯'} ${st.current}</span><span class="muted">day streak${st.practicedToday ? ' · practiced today ✓' : st.current ? ' · practice today to keep it' : ''}</span></div>
-          <div class="muted small">Best streak: ${st.best} day${st.best === 1 ? '' : 's'}</div>
-          <div class="cal">${cal}</div>
-          <div class="muted small cal-l"><span>4 weeks ago</span><span>today</span></div>
-        </div>
-
-        <h2>Your goals</h2>
-        ${goals.length ? goals.map((g) => `<div class="card goal-card">${goalBar(g, vals[g.metric])}<button class="mini del" data-act="delGoal" data-id="${g.id}" aria-label="Delete goal">✕</button></div>`).join('') : '<p class="muted">No goals yet.</p>'}
-
-        <h2>Add a goal</h2>
-        <div class="seg wrap">${Object.entries(plan.GOAL_METRICS).map(([k, x]) => `<button class="seg-b ${metric === k ? 'on' : ''}" data-act="metric" data-v="${k}">${x.short}</button>`).join('')}</div>
-        <div class="field">
-          <div class="field-l">${m.label} · now: <b>${cur == null ? '–' : Number(cur).toFixed(m.digits) + m.unit}</b></div>
-          <input id="goalTarget" class="input" type="number" inputmode="decimal" step="any" placeholder="Target" value="${suggestTarget(metric, cur)}">
-        </div>
-        <div class="actions"><button class="btn primary" data-act="addGoal">Add goal</button></div>
-      </main>`;
-  };
-  actions = {
-    metric: (d) => { metric = d.v; render(); },
-    addGoal: () => {
-      const target = Number(document.getElementById('goalTarget').value);
-      if (!target || target <= 0) return toast('Enter a target number', 'bad');
-      const vals = plan.metricValues(allAggregates());
-      const goals = plan.getGoals();
-      goals.push({ id: store.newId(), metric, target, base: vals[metric] ?? 0, created: new Date().toISOString() });
-      plan.saveGoals(goals);
-      toast('Goal added', 'good');
-      render();
-    },
-    delGoal: (d) => {
-      if (!confirm('Delete this goal?')) return;
-      plan.saveGoals(plan.getGoals().filter((g) => g.id !== d.id));
-      render();
-    },
-  };
-  render();
-}
-
-function suggestTarget(metric, cur) {
-  const c = cur ?? 0;
-  switch (metric) {
-    case 'avg': return Math.max(60, Math.ceil((c + 5) / 5) * 5);
-    case 'dbl': case 'treble': case 'checkout': return Math.min(100, Math.max(30, Math.ceil((c + 10) / 5) * 5));
-    case 'weekDarts': return Math.max(500, Math.ceil((c + 200) / 100) * 100);
-    case 'streak': return Math.max(7, c + 7);
-    case 'bobs': return Math.max(100, Math.ceil((c + 50) / 50) * 50);
-    case 'bot': return Math.min(75, Math.max(45, (c || 40) + 5));
-    default: return '';
-  }
 }
 
 // ---------- stats ----------
@@ -1276,6 +1065,9 @@ function sessionView(id) {
 }
 
 // ---------- start ----------
+
+// Routine and goals were removed: clear their old saved data.
+['dt.routine.v1', 'dt.run.v1', 'dt.goals.v1'].forEach((k) => localStorage.removeItem(k));
 
 route();
 
