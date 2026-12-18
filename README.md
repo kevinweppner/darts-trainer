@@ -9,6 +9,8 @@ A personal darts training app that installs on an Android phone. It's a plain HT
 - **Doubles round the clock**: D1–D20, then Bull
 - **Bob's 27**: doubles pressure drill
 - **Cricket practice**: close 15–20 and Bull in as few darts as possible (MPR)
+- **Chase the Dragon**: T10 → T20 (or T1 → T20), then the outer bull and the bull, in as few darts as possible
+- **Halve-It**: 8 rounds (20, 16, any double, 17, any treble, 18, 19, Bull); a round with no hits halves your score
 - **Checkout practice**: random finishes in a range you pick, 3 visits each
 - **121 ladder**: up one on a checkout, down one on a miss
 - **Daily routine**: your own list of drills that run one after another

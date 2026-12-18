@@ -13,6 +13,8 @@ export const MODE_NAMES = {
   atc: 'Doubles round the clock',
   bobs: "Bob's 27",
   cricket: 'Cricket',
+  dragon: 'Chase the Dragon',
+  halve: 'Halve-It',
   checkout: 'Checkout practice',
   ladder: '121 ladder',
 };
@@ -235,9 +237,93 @@ function analyzeLadder(s) {
   };
 }
 
+// ---------- Chase the Dragon ----------
+
+export function dragonTargets(variant) {
+  const from = variant === 'full' ? 1 : 10;
+  const t = [];
+  for (let n = from; n <= 20; n++) t.push('T' + n);
+  return [...t, 'S25', 'D25'];
+}
+
+function analyzeDragon(s) {
+  const targets = dragonTargets(s.variant);
+  let idx = 0;
+  let darts = 0;
+  const perTarget = {};
+  for (const d of s.darts) {
+    if (idx >= targets.length) break;
+    darts++;
+    const t = targets[idx];
+    perTarget[t] = (perTarget[t] || 0) + 1;
+    // The bull also counts when you're on the outer bull.
+    if (d === t || (t === 'S25' && d === 'D25')) idx++;
+  }
+  return {
+    idx, darts, targets, perTarget,
+    total: targets.length,
+    target: targets[idx] ?? null,
+    finished: idx >= targets.length,
+    hitPct: darts ? (idx / darts) * 100 : null,
+  };
+}
+
+// ---------- Halve-It ----------
+
+export const HALVE_ROUNDS = [
+  { key: '20', label: '20', n: 20 },
+  { key: '16', label: '16', n: 16 },
+  { key: 'D', label: 'Any double' },
+  { key: '17', label: '17', n: 17 },
+  { key: 'T', label: 'Any treble' },
+  { key: '18', label: '18', n: 18 },
+  { key: '19', label: '19', n: 19 },
+  { key: 'B', label: 'Bull' },
+];
+export const HALVE_START = 40;
+
+/** Points a dart scores in a Halve-It round (0 if it missed the target). */
+export function halvePoints(round, d) {
+  if (d === 'M') return 0;
+  if (round.key === 'D') return d[0] === 'D' ? dartScore(d) : 0;
+  if (round.key === 'T') return d[0] === 'T' ? dartScore(d) : 0;
+  if (round.key === 'B') return d === 'S25' || d === 'D25' ? dartScore(d) : 0;
+  return Number(d.slice(1)) === round.n ? dartScore(d) : 0;
+}
+
+function analyzeHalve(s) {
+  let score = HALVE_START;
+  const rounds = [];
+  let current = [];
+  let hits = 0, thrown = 0, halvings = 0;
+  for (let i = 0, r = 0; r < HALVE_ROUNDS.length && i < s.darts.length; i += 3, r++) {
+    const round = HALVE_ROUNDS[r];
+    const ds = s.darts.slice(i, i + 3);
+    const pts = ds.map((d) => halvePoints(round, d));
+    hits += pts.filter((p) => p > 0).length;
+    thrown += ds.length;
+    if (ds.length < 3) { current = ds; break; }
+    const gained = pts.reduce((a, b) => a + b, 0);
+    const before = score;
+    if (gained > 0) score += gained;
+    else { score = Math.floor(score / 2); halvings++; }
+    rounds.push({ round, darts: ds, gained, before, score, halved: gained === 0 });
+  }
+  const r = rounds.length;
+  return {
+    score, rounds, current, halvings,
+    round: HALVE_ROUNDS[r] ?? null,
+    roundNo: r,
+    darts: s.darts.length,
+    finished: r >= HALVE_ROUNDS.length,
+    hitPct: thrown ? (hits / thrown) * 100 : null,
+  };
+}
+
 const ANALYZERS = {
   x01: analyzeX01, bot: analyzeBot, treble: analyzeTreble, atc: analyzeAtc,
   bobs: analyzeBobs, cricket: analyzeCricket, checkout: analyzeCheckout, ladder: analyzeLadder,
+  dragon: analyzeDragon, halve: analyzeHalve,
 };
 
 export function analyze(s) {
@@ -257,6 +343,8 @@ export function headline(a) {
     case 'cricket': return a.finished ? `Closed in ${a.darts} darts · ${fmtNum(a.mpr, 2)} MPR` : `${a.closed}/7 closed`;
     case 'checkout': return `${a.success}/${a.attempts.length} checkouts`;
     case 'ladder': return `Reached ${a.target} · ${a.success}/${a.attempts.length}`;
+    case 'dragon': return a.finished ? `Done in ${a.darts} darts` : `Reached ${a.target === 'S25' ? '25' : a.target === 'D25' ? 'Bull' : a.target} · ${a.darts} darts`;
+    case 'halve': return a.finished ? `${a.score} pts · halved ${a.halvings}×` : `${a.score} pts after ${a.roundNo} rounds`;
     default: return '';
   }
 }
@@ -289,6 +377,7 @@ export function aggregate(sessions, sinceMs = 0) {
   let trebleHits = 0, trebleDarts = 0, coSuccess = 0, coAttempts = 0;
   let bestAvg = null, bestLeg = null, bestTreble = null, bestAtc = null, bestCheckoutPct = null;
   let bestBobs = null, bestLadder = null, bestCricket = null, bestMpr = null, botBeaten = null;
+  let bestDragon = null, bestHalve = null;
 
   for (const a of list) {
     const s = a.session;
@@ -323,6 +412,8 @@ export function aggregate(sessions, sinceMs = 0) {
     if (a.type === 'checkout' && a.finished && (bestCheckoutPct === null || a.successPct > bestCheckoutPct)) bestCheckoutPct = a.successPct;
     if (a.type === 'ladder' && a.best && (bestLadder === null || a.best > bestLadder)) bestLadder = a.best;
     if (a.type === 'bobs' && a.finished && (bestBobs === null || a.score > bestBobs)) bestBobs = a.score;
+    if (a.type === 'dragon' && a.finished && s.variant !== 'full' && (bestDragon === null || a.darts < bestDragon)) bestDragon = a.darts;
+    if (a.type === 'halve' && a.finished && (bestHalve === null || a.score > bestHalve)) bestHalve = a.score;
     if (a.type === 'cricket' && a.finished) {
       if (bestCricket === null || a.darts < bestCricket) bestCricket = a.darts;
       if (bestMpr === null || a.mpr > bestMpr) bestMpr = a.mpr;
@@ -335,6 +426,6 @@ export function aggregate(sessions, sinceMs = 0) {
     treblePct: trebleDarts ? (trebleHits / trebleDarts) * 100 : null,
     checkoutPct: coAttempts ? (coSuccess / coAttempts) * 100 : null,
     t180, t140, t100, highCheckout: high,
-    bestAvg, bestLeg, bestTreble, bestAtc, bestCheckoutPct, bestBobs, bestLadder, bestCricket, bestMpr, botBeaten,
+    bestAvg, bestLeg, bestTreble, bestAtc, bestCheckoutPct, bestBobs, bestLadder, bestCricket, bestMpr, botBeaten, bestDragon, bestHalve,
   };
 }

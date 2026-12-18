@@ -1,6 +1,6 @@
 // Offline support: serve from cache, refresh the cache in the background.
 // Bump VERSION when you change files to force a clean cache.
-const VERSION = 'darts-v2';
+const VERSION = 'darts-v3';
 const FILES = [
   './',
   'index.html',

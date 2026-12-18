@@ -292,3 +292,14 @@ p { margin: .4rem 0; }
 .heat-legend { display: flex; align-items: center; gap: .5rem; justify-content: center; font-size: .75rem; color: var(--muted); margin-top: .5rem; }
 .heat-legend i { width: 120px; height: 8px; border-radius: 99px; background: linear-gradient(90deg, #222632, #f2c94c); }
 .heat-cap { margin: .4rem 0 0; }
+
+/* ---------- v3: chase the dragon, halve-it ---------- */
+.quick.q1 { grid-template-columns: 1fr; }
+.quick.q4 { grid-template-columns: repeat(4, 1fr); }
+.trail { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; }
+.tr { min-width: 34px; padding: .15rem .35rem; border-radius: 7px; background: var(--surface); color: var(--muted); font-size: .75rem; font-weight: 700; text-align: center; display: grid; line-height: 1.2; }
+.tr small { font-size: .65rem; font-weight: 600; }
+.tr.done { background: color-mix(in oklab, var(--green) 30%, var(--surface)); color: var(--text); }
+.tr.half { background: color-mix(in oklab, var(--red) 30%, var(--surface)); color: var(--text); }
+.tr.now { box-shadow: inset 0 0 0 1.5px var(--text); color: var(--text); }
+.hero-v.hero-words { font-size: clamp(2rem, 10vw, 2.8rem); padding: .4rem 0; }

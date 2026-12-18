@@ -1,6 +1,6 @@
 import { dartLabel, checkoutRoute, isCheckable, replayLeg } from './core.js';
 import * as store from './store.js';
-import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, dayKey } from './stats.js';
+import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, dayKey, HALVE_ROUNDS, halvePoints } from './stats.js';
 import { lineChart } from './chart.js';
 import { heatmap } from './board.js';
 import { BOT_LEVELS, sigmaFor } from './bot.js';
@@ -148,6 +148,16 @@ const MODES = {
     blurb: 'Close 20, 19, 18, 17, 16, 15 and the Bull with three marks each (single = 1, double = 2, treble = 3). Fewest darts wins. MPR = marks per round of 3 darts.',
     options: [],
   },
+  dragon: {
+    title: 'Chase the Dragon', short: 'T10 → T20 → Bull', icon: '🐉', group: 'drills',
+    blurb: 'Hit T10, T11 … T20 in order, then the outer bull and the bull. You stay on a target until you hit it (the bull also counts when you need the outer bull). Fewer darts is better.',
+    options: [{ key: 'variant', label: 'Trebles', values: [['classic', 'Classic: T10–T20'], ['full', 'Full: T1–T20']], def: 'classic' }],
+  },
+  halve: {
+    title: 'Halve-It', short: 'Miss a round, lose half', icon: '✂️', group: 'drills',
+    blurb: "8 rounds of 3 darts: 20, 16, any double, 17, any treble, 18, 19, Bull. Score the points you hit on the round's target. Miss with all three and your score is halved. You start on 40.",
+    options: [],
+  },
   checkout: {
     title: 'Checkout Practice', short: 'Random finishes, 9 darts', icon: '✅', group: 'finish',
     blurb: 'You get a random finish and 3 visits (9 darts) to check out. Bust rules apply.',
@@ -224,6 +234,7 @@ function createSession(mode, vals) {
   if (mode === 'treble') { s.target = vals.target; s.visits = vals.visits; }
   if (mode === 'checkout') { s.range = vals.range; s.targets = makeTargets(vals.range, vals.count); }
   if (mode === 'ladder') { s.from = vals.from; s.count = vals.count; }
+  if (mode === 'dragon') s.variant = vals.variant;
   // Bot opens even legs instantly, so make sure its stored visits are in sync.
   if (mode === 'bot') s.bot = analyze(s).match.bots;
   store.saveSession(s);
@@ -753,7 +764,88 @@ const PLAY = {
       } else bustToast(a.current);
     },
   },
+
+  dragon: {
+    view(s, a) {
+      const t = a.target;
+      const label = t == null ? '🐉' : dragonName(t);
+      const v = visitOf(s.darts.slice(0, a.darts));
+      let overlay = '';
+      if (a.finished) {
+        const prevBest = previousBest(s, (x, raw) => (x.finished && raw.variant === s.variant ? x.darts : null), (p, q) => p < q);
+        overlay = finishedOverlay(`Dragon slain in ${a.darts} darts 🐉${prevBest != null && a.darts < prevBest ? ' 🏆' : ''}`,
+          `${stat('Darts', a.darts)}${stat('Hit rate', fmtPct(a.hitPct))}${stat('Visits', Math.ceil(a.darts / 3))}`,
+          prevBest != null ? `<p class="muted center small">Best so far: ${prevBest} darts</p>` : '');
+      }
+      const trail = a.targets.map((x, i) => `<span class="tr ${i < a.idx ? 'done' : i === a.idx ? 'now' : ''}">${dragonName(x)}</span>`).join('');
+      return {
+        title: 'Chase the Dragon',
+        overlay,
+        quick: t == null ? [] : [{ code: t, label: `✓ Hit ${label}`, cls: 'q-hit' }, { code: 'M', label: '✗ Missed', cls: 'q-miss' }],
+        body: `
+          <div class="hero">
+            <div class="hero-v">${label}</div>
+            <div class="hero-s">${a.idx} / ${a.total} targets</div>
+            <div class="progress"><div style="width:${(a.idx / a.total) * 100}%"></div></div>
+          </div>
+          <div class="trail">${trail}</div>
+          <div class="visit">${slots(v.shown, v.dim)}<div class="visit-total"></div></div>
+          <div class="stats">${stat('Darts', a.darts)}${stat('Hit rate', fmtPct(a.hitPct))}${stat(`On ${label}`, a.perTarget[t] ?? 0, 'darts')}</div>`,
+      };
+    },
+  },
+
+  halve: {
+    view(s, a) {
+      const r = a.round;
+      const last = a.rounds[a.rounds.length - 1];
+      let overlay = '';
+      if (a.finished) {
+        const prevBest = previousBest(s, (x) => (x.finished ? x.score : null), (p, q) => p > q);
+        overlay = finishedOverlay(`Halve-It: ${a.score} points${prevBest != null && a.score > prevBest ? ' 🏆' : ''}`,
+          `${stat('Score', a.score)}${stat('Halved', `${a.halvings}×`)}${stat('Hit rate', fmtPct(a.hitPct))}`,
+          prevBest != null ? `<p class="muted center small">Best so far: ${prevBest}</p>` : '');
+      }
+      const curPts = r ? a.current.reduce((x, d) => x + halvePoints(r, d), 0) : 0;
+      const quick = r == null ? []
+        : r.n ? [{ code: 'S' + r.n, label: String(r.n) }, { code: 'D' + r.n, label: 'D' + r.n, cls: 'q-d' }, { code: 'T' + r.n, label: 'T' + r.n, cls: 'q-t' }, { code: 'M', label: '✗', cls: 'q-miss' }]
+          : r.key === 'B' ? [{ code: 'S25', label: '25' }, { code: 'D25', label: 'Bull', cls: 'q-d' }, { code: 'M', label: '✗ Missed', cls: 'q-miss' }]
+            : [{ code: 'M', label: '✗ Missed', cls: 'q-miss' }];
+      let total = '';
+      let cls = '';
+      if (a.current.length) { total = `+${curPts}`; cls = curPts ? 'up' : ''; }
+      else if (last) { total = last.halved ? '½' : `+${last.gained}`; cls = last.halved ? 'down' : 'up'; }
+      const strip = HALVE_ROUNDS.map((x, i) => {
+        const done = a.rounds[i];
+        return `<span class="tr ${done ? (done.halved ? 'half' : 'done') : i === a.roundNo ? 'now' : ''}">${x.n ?? (x.key === 'B' ? 'Bull' : x.key)}<small>${done ? (done.halved ? '½' : '+' + done.gained) : ''}</small></span>`;
+      }).join('');
+      return {
+        title: 'Halve-It',
+        overlay,
+        quick,
+        body: `
+          <div class="hero">
+            <div class="hero-v ${r && !r.n && r.key !== 'B' ? 'hero-words' : ''}">${r ? r.label : '✓'}</div>
+            <div class="hero-s">Round ${Math.min(a.roundNo + 1, HALVE_ROUNDS.length)} / ${HALVE_ROUNDS.length}${r && !r.n && r.key !== 'B' ? ' · use Double/Treble on the pad' : ''}</div>
+            <div class="bigscore">Score <b>${a.score}</b></div>
+          </div>
+          <div class="trail">${strip}</div>
+          <div class="visit">
+            ${slots(a.current.length ? a.current : last ? last.darts : [], !a.current.length && !!last)}
+            <div class="visit-total ${cls}">${total}</div>
+          </div>`,
+      };
+    },
+    after(s, before, a) {
+      if (a.rounds.length > before.rounds.length) {
+        const r = a.rounds[a.rounds.length - 1];
+        if (r.halved) { toast(`Halved! ${r.before} → ${r.score}`, 'bad'); haptic([40, 30, 40]); }
+      }
+    },
+  },
 };
+
+const dragonName = (code) => (code === 'S25' ? '25' : code === 'D25' ? 'Bull' : code);
 
 function visitToast(v) {
   if (!v || v.checkout) { if (v?.checkout) haptic([30, 40, 30]); return; }
@@ -974,6 +1066,8 @@ const METRICS = {
   treble: { label: 'Trebles', unit: '%', pick: (a) => a.type === 'treble' && a.darts >= 3 ? { y: a.treblePct, note: `T${a.session.target} · ${a.score} pts` } : null, yMin: 0 },
   checkout: { label: 'Checkouts', unit: '%', pick: (a) => a.type === 'checkout' && a.attempts.length ? { y: a.successPct, note: `${a.success}/${a.attempts.length}` } : null, yMin: 0, yMax: 100 },
   bobs: { label: "Bob's 27", unit: '', pick: (a) => a.type === 'bobs' && a.finished ? { y: a.score, note: a.survived ? 'completed' : `out at ${dblName(a.outAt)}` } : null, digits: 0 },
+  halve: { label: 'Halve-It', unit: '', pick: (a) => a.type === 'halve' && a.finished ? { y: a.score, note: `halved ${a.halvings}×` } : null, digits: 0, yMin: 0 },
+  dragon: { label: 'Dragon darts', unit: '', pick: (a) => a.type === 'dragon' && a.finished && a.session.variant !== 'full' ? { y: a.darts, note: 'fewer is better' } : null, digits: 0 },
   mpr: { label: 'Cricket MPR', unit: '', pick: (a) => a.type === 'cricket' && a.darts >= 9 ? { y: a.mpr, note: a.finished ? `closed in ${a.darts}` : 'unfinished' } : null, digits: 2, yMin: 0 },
 };
 
@@ -1051,6 +1145,8 @@ function statsView() {
           ${pb('Cricket', ever.bestCricket ? `${ever.bestCricket} darts · ${fmtNum(ever.bestMpr, 2)} MPR` : '–')}
           ${pb('Best checkout session', fmtPct(ever.bestCheckoutPct))}
           ${pb('Highest ladder finish', ever.bestLadder ?? '–')}
+          ${pb('Chase the Dragon (classic)', ever.bestDragon ? `${ever.bestDragon} darts` : '–')}
+          ${pb('Halve-It', ever.bestHalve ?? '–')}
           ${pb('180s all time', ever.t180)}
         </div>
 
@@ -1144,6 +1240,15 @@ function sessionView(id) {
     const rows = CRICKET_NUMS.map((n) => `<tr><td>${n === 25 ? 'Bull' : n}</td><td>${a.marks[n]}/3</td></tr>`).join('');
     body = `<div class="stats">${stat('Darts', a.darts)}${stat('MPR', fmtNum(a.mpr, 2))}${stat('Closed', `${a.closed}/7`)}</div>
       <h2>Marks</h2>${table(['Number', 'Marks'], rows)}`;
+  } else if (s.type === 'dragon') {
+    const rows = a.targets.filter((t) => a.perTarget[t]).map((t, i) => `<tr><td>${dragonName(t)}</td><td>${a.perTarget[t]}</td><td>${i < a.idx ? '✓' : '–'}</td></tr>`).join('');
+    body = `<div class="stats">${stat('Darts', a.darts)}${stat('Hit rate', fmtPct(a.hitPct))}${stat('Progress', `${a.idx}/${a.total}`)}</div>
+      <p class="muted small">${s.variant === 'full' ? 'Full: T1–T20' : 'Classic: T10–T20'}, then 25 and Bull.</p>
+      <h2>Darts per target</h2>${table(['Target', 'Darts', 'Hit'], rows)}`;
+  } else if (s.type === 'halve') {
+    const rows = a.rounds.map((r) => `<tr><td>${r.round.label}</td><td>${r.darts.map(dartLabel).join(' ')}</td><td class="${r.halved ? 'down' : 'up'}">${r.halved ? '½' : '+' + r.gained}</td><td>${r.score}</td></tr>`).join('');
+    body = `<div class="stats">${stat('Score', a.score)}${stat('Halved', `${a.halvings}×`)}${stat('Hit rate', fmtPct(a.hitPct))}</div>
+      <h2>Rounds</h2>${table(['Round', 'Darts', '±', 'Score'], rows)}`;
   } else if (s.type === 'checkout' || s.type === 'ladder') {
     const rows = a.attempts.map((r, i) => `<tr><td>${i + 1}</td><td>${r.target}</td><td>${r.success ? `✓ ${r.darts} darts` : '✗'}</td></tr>`).join('');
     body = `<div class="stats">${stat('Checked out', `${a.success}/${a.attempts.length}`, fmtPct(a.successPct))}${stat('Doubles', a.dblA ? `${a.dblH}/${a.dblA}` : '–', fmtPct(a.dblPct))}${stat(s.type === 'ladder' ? 'Reached' : 'Best finish', s.type === 'ladder' ? a.target : a.highCheckout || '–')}</div>
