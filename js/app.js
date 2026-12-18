@@ -162,7 +162,7 @@ const MODES = {
     ],
   },
   ladder: {
-    title: '121 Ladder', short: 'Climb one finish at a time', icon: '🪜', group: 'finish',
+    title: '121 Ladder', short: 'Climb one finish at a time', icon: '⬆️', group: 'finish',
     blurb: 'Start at 121 with 9 darts to check out. Make it and the target goes up by one; miss and it drops by one (never below where you started).',
     options: [
       { key: 'from', label: 'Start at', values: [[81, '81'], [101, '101'], [121, '121']], def: 121, summary: (v) => `from ${v}` },
@@ -835,11 +835,12 @@ function home() {
         ${stat('Doubles', fmtPct(month.dblPct), month.dblA ? `${month.dblH}/${month.dblA}` : '')}
         ${stat('This week', week.totalDarts, 'darts')}
       </div>
+      ${tiles}
+      <h2 class="section-h">Progress</h2>
       <a class="card link row-card" href="#/stats">
         <div><div class="card-t">📈 Stats & history</div><div class="muted small">Progress charts, heatmap, doubles, personal bests</div></div>
         <span class="go">Open</span>
       </a>
-      ${tiles}
       ${standalone ? '' : '<p class="muted small center install">Tip: in Chrome tap ⋮ → <b>Install app</b> to put this on your home screen.</p>'}
     </main>`;
 }
