@@ -1,6 +1,6 @@
-// Offline support: serve from cache, refresh the cache in the background.
-// Bump VERSION when you change files to force a clean cache.
-const VERSION = 'darts-v4';
+// Offline support. When online, always load the newest files (and keep a copy);
+// when offline, use the saved copy. Bump VERSION when you change files.
+const VERSION = 'darts-v5';
 const FILES = [
   './',
   'index.html',
@@ -19,7 +19,12 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's short-term HTTP cache, so we store truly fresh files.
+  e.waitUntil(
+    caches.open(VERSION)
+      .then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -35,11 +40,15 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
     caches.open(VERSION).then(async (cache) => {
-      const cached = await cache.match(e.request, { ignoreSearch: true });
-      const fresh = fetch(e.request)
-        .then((res) => { if (res.ok) cache.put(e.request, res.clone()); return res; })
-        .catch(() => cached);
-      return cached || fresh;
+      try {
+        // Network first; 'no-cache' revalidates with the server (cheap 304 when unchanged).
+        const res = await fetch(e.request, { cache: 'no-cache' });
+        if (res.ok) cache.put(e.request, res.clone());
+        return res;
+      } catch {
+        const cached = await cache.match(e.request, { ignoreSearch: true });
+        return cached || Response.error();
+      }
     })
   );
 });
