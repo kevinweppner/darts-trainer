@@ -1,5 +1,6 @@
 import { dartLabel, checkoutRoute, isCheckable, replayLeg } from './core.js';
 import * as store from './store.js';
+import { BLOCKS, STEPS, LEVELS, WARMUP_CYCLE, survivalRating, bullSetup, blockElapsed, analyzeHour } from './hour.js';
 import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, HALVE_ROUNDS, halvePoints } from './stats.js';
 import { lineChart } from './chart.js';
 import { heatmap } from './board.js';
@@ -10,6 +11,7 @@ let actions = {};
 let mod = 'S'; // dart pad modifier: S / D / T
 let wakeLock = null;
 let inPlay = false;
+let cleanup = null; // runs when leaving a screen (the 1-hour session pauses its timer)
 
 // ---------- small helpers ----------
 
@@ -77,6 +79,10 @@ function visitOf(darts) {
 
 const scoreOf = (code) => (code === 'M' ? 0 : Number(code.slice(1)) * (code[0] === 'T' ? 3 : code[0] === 'D' ? 2 : 1));
 const dblName = (t) => (t === 25 ? 'Bull' : 'D' + t);
+const fmtClock = (ms) => {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+};
 const fmtDate = (iso) => new Date(iso).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 function allAggregates() {
@@ -94,18 +100,32 @@ function route() {
   actions = {};
   mod = 'S';
   inPlay = false;
+  if (cleanup) { cleanup(); cleanup = null; }
   releaseWake();
   window.scrollTo(0, 0);
   if (!a) return home();
   if (a === 'stats') return statsView();
   if (a === 'session' && b) return sessionView(b);
-  if (MODES[a]) return b === 'play' ? playView(a) : setupView(a);
+  if (MODES[a]) return b === 'play' ? (a === 'hour' ? hourView() : playView(a)) : setupView(a);
   home();
 }
 
 // ---------- modes & setup ----------
 
 const MODES = {
+  hour: {
+    title: '1-hour practice', short: 'Warm-up · scoring · singles · checkouts · bull', icon: '⏱️', group: 'session',
+    blurb: `A guided hour, one block after another, each with its own timer:<br>
+      <b>15 min</b> warm-up (20, 6, 3, 11, bull)<br>
+      <b>15 min</b> scoring: 20s survival, 20·19·18 survival, 65+ visits<br>
+      <b>10 min</b> singles ladders: 1→20, 20→1, odds then evens<br>
+      <b>10 min</b> checkouts 41→60 with 3 darts<br>
+      <b>10 min</b> bullseye: bull finishes from 81, then bull-up practice`,
+    options: [
+      { key: 'level', label: 'Your level (singles: hits needed out of 3)', values: LEVELS.map(([v, l]) => [v, l]), def: 'amateur' },
+      { key: 's65mode', label: '65+ drill', values: [['10', '10 visits'], ['time', 'Until time is up']], def: '10' },
+    ],
+  },
   x01: {
     title: 'X01 Practice', short: 'Solo legs with checkout routes', icon: '🎯', group: 'match',
     blurb: 'Play 501 legs to a double finish. Shows the checkout route once you can finish.',
@@ -171,7 +191,7 @@ const MODES = {
   },
 };
 
-const GROUPS = [['match', 'Match play'], ['drills', 'Drills'], ['finish', 'Finishing']];
+const GROUPS = [['session', 'Practice session'], ['match', 'Match play'], ['drills', 'Drills'], ['finish', 'Finishing']];
 
 const SETUP_KEY = 'dt.setup.v1';
 function setupValues(mode) {
@@ -230,6 +250,7 @@ function createSession(mode, vals) {
   if (mode === 'checkout') { s.range = vals.range; s.targets = makeTargets(vals.range, vals.count); }
   if (mode === 'ladder') { s.from = vals.from; s.count = vals.count; }
   if (mode === 'dragon') s.variant = vals.variant;
+  if (mode === 'hour') Object.assign(s, { level: vals.level, s65mode: vals.s65mode, step: 0, parts: {}, timers: {}, ack: {}, timeUp: {} });
   // Bot opens even legs instantly, so make sure its stored visits are in sync.
   if (mode === 'bot') s.bot = analyze(s).match.bots;
   store.saveSession(s);
@@ -811,6 +832,372 @@ function bustToast(cur) {
   if (cur && !cur.current && cur.visits.length && cur.visits[cur.visits.length - 1].bust) toast('Bust!', 'bad');
 }
 
+// ---------- 1-hour practice session ----------
+
+function startTimer(s, block) {
+  const t = (s.timers[block] ||= { elapsed: 0, since: 0 });
+  if (!t.since) t.since = Date.now();
+}
+function stopTimer(s, block) {
+  const t = s.timers[block];
+  if (t && t.since) { t.elapsed += Date.now() - t.since; t.since = 0; }
+}
+
+/** Custom button row for drills that only need a few answers. */
+function miniPad(buttons, locked = false) {
+  const dis = locked ? 'disabled' : '';
+  return `<div class="pad">
+    <div class="quick q${buttons.length}">${buttons.map((b) => `<button class="k q big ${b.cls || ''}" data-act="dart" data-code="${b.code}" ${dis}>${b.label}</button>`).join('')}</div>
+    <button class="k undo" data-act="undo">⌫ Undo</button>
+  </div>`;
+}
+
+function hourView() {
+  const s = store.getActive('hour');
+  if (!s) {
+    history.replaceState(null, '', '#/hour');
+    return setupView('hour');
+  }
+  s.parts ||= {}; s.timers ||= {}; s.timeUp ||= {};
+  inPlay = true;
+  requestWake();
+
+  const step = () => STEPS[s.step] || STEPS[STEPS.length - 1];
+  const block = () => BLOCKS.find((b) => b.key === step().block);
+  const part = () => (s.parts[step().key] ||= []);
+  const rebuild = () => { s.darts = STEPS.flatMap((st) => s.parts[st.key] || []); };
+
+  // Drop time from an app that was closed for ages while the timer ran.
+  for (const t of Object.values(s.timers)) if (t.since && Date.now() - t.since > 3 * 3600e3) t.since = 0;
+  if (!s.paused) startTimer(s, block().key);
+  store.saveSession(s);
+
+  const remaining = () => block().min * 60000 - blockElapsed(s.timers[block().key]);
+
+  const paintTimer = () => {
+    const left = remaining();
+    const txt = left >= 0 ? fmtClock(left) : '+' + fmtClock(-left);
+    document.querySelectorAll('[data-timer]').forEach((el) => {
+      el.textContent = txt;
+      el.classList.toggle('over', left < 0);
+    });
+    return left;
+  };
+  const updateTimer = () => {
+    const left = paintTimer();
+    const b = block().key;
+    if (left <= 0 && !s.timeUp[b]) {
+      s.timeUp[b] = true;
+      store.saveSession(s);
+      navigator.vibrate?.([300, 150, 300, 150, 300]);
+      render();
+    }
+  };
+  const ticker = setInterval(updateTimer, 500);
+  cleanup = () => {
+    clearInterval(ticker);
+    stopTimer(s, block().key);
+    store.saveSession(s);
+  };
+
+  const render = () => {
+    const a = analyzeHour(s);
+    const st = step();
+    const b = block();
+    const inBlock = STEPS.filter((x) => x.block === b.key);
+    const pos = inBlock.indexOf(st);
+    const last = s.step >= STEPS.length - 1;
+    const nextSt = STEPS[s.step + 1];
+    const nextLabel = last ? 'Finish ✓' : nextSt.block !== b.key ? `Next: ${BLOCKS.find((x) => x.key === nextSt.block).title} ›` : 'Next drill ›';
+    const left = remaining();
+    const v = HOUR[st.key](s, a.steps[st.key], a);
+
+    const strip = BLOCKS.map((x) => {
+      const cls = x.key === b.key ? 'now' : BLOCKS.indexOf(x) < BLOCKS.indexOf(b) ? 'done' : '';
+      return `<div class="hb ${cls}" style="flex:${x.min}"><span>${x.title}</span></div>`;
+    }).join('');
+
+    app.innerHTML = `<div class="play">
+      ${bar('1-hour practice', `<button class="text-btn" data-act="end">End</button>`)}
+      <div class="htop">
+        <div class="hstrip">${strip}</div>
+        <div class="hrow">
+          <div class="hinfo">
+            <div class="muted small">Block ${BLOCKS.indexOf(b) + 1} of ${BLOCKS.length}${inBlock.length > 1 ? ` · drill ${pos + 1} of ${inBlock.length}` : ''}</div>
+            <div class="htitle">${st.title}</div>
+          </div>
+          <div class="hclock ${left < 0 ? 'over' : ''}" data-timer>${left >= 0 ? fmtClock(left) : '+' + fmtClock(-left)}</div>
+          <button class="mini" data-act="pause" aria-label="${s.paused ? 'Resume timer' : 'Pause timer'}">${s.paused ? '▶' : '❚❚'}</button>
+        </div>
+        ${s.timeUp[b.key] ? `<div class="hdone">⏰ ${b.min} minutes of ${b.title.toLowerCase()} done. Move on when you're ready.</div>` : ''}
+        <div class="hnav">
+          <button class="text-btn" data-act="prev" ${s.step === 0 ? 'disabled' : ''}>‹ Back</button>
+          <button class="text-btn ${s.timeUp[b.key] || v.finished ? 'go-on' : ''}" data-act="next">${nextLabel}</button>
+        </div>
+      </div>
+      <main class="play-main">${v.body}</main>
+      ${v.pad === 'full' ? padHTML(!!v.finished, v.quick || []) : v.pad || ''}
+    </div>`;
+    paintTimer();
+  };
+
+  const goStep = (n) => {
+    const oldBlock = block().key;
+    if (n >= STEPS.length) return finish();
+    s.step = Math.max(0, n);
+    if (block().key !== oldBlock) {
+      stopTimer(s, oldBlock);
+      if (!s.paused) startTimer(s, block().key);
+    }
+    mod = 'S';
+    store.saveSession(s);
+    render();
+    window.scrollTo(0, 0);
+  };
+
+  const finish = () => {
+    stopTimer(s, block().key);
+    s.step = STEPS.length - 1;
+    closeSession('hour', s);
+    go(s.darts.length || Object.values(s.timers).some((t) => t.elapsed > 60000) ? `#/session/${s.id}` : '#/');
+  };
+
+  const throwDart = (code) => {
+    const st = step();
+    const before = analyzeHour(s).steps[st.key];
+    if (HOUR[st.key](s, before).finished) return;
+    part().push(code);
+    rebuild();
+    mod = 'S';
+    store.saveSession(s);
+    haptic();
+    HOUR[st.key].after?.(before, analyzeHour(s).steps[st.key], s);
+    render();
+  };
+
+  actions = {
+    mod: (d) => { mod = mod === d.m ? 'S' : d.m; render(); },
+    num: (d) => throwDart(mod + d.n),
+    dart: (d) => throwDart(d.code),
+    undo: () => {
+      const p = part();
+      if (!p.length) return;
+      p.pop();
+      rebuild();
+      store.saveSession(s);
+      haptic(6);
+      render();
+    },
+    pause: () => {
+      s.paused = !s.paused;
+      if (s.paused) stopTimer(s, block().key); else startTimer(s, block().key);
+      store.saveSession(s);
+      render();
+    },
+    prev: () => goStep(s.step - 1),
+    next: () => goStep(s.step + 1),
+    end: () => {
+      if (!confirm('End the 1-hour session? Everything so far is saved.')) return;
+      finish();
+    },
+  };
+  render();
+}
+
+const ratingLegend = `<p class="muted small center">Pro 50+ · High amateur 15–30 · Amateur 5–15</p>`;
+
+function survivalView(r, names) {
+  const cur = r.current;
+  const lastGame = !cur.darts.length && r.attempts.length ? r.attempts[r.attempts.length - 1] : null;
+  const dartNo = cur.darts.length % names.length;
+  return `
+    <div class="hero">
+      <div class="hero-s">${names.length > 1 ? `Dart ${dartNo + 1}: aim at` : 'Aim at'}</div>
+      <div class="hero-v">${r.target}</div>
+      ${names.length > 1 ? `<div class="route">${names.map((n, i) => `<span class="chip ${i === dartNo ? 'chip-now' : ''}">${n}</span>`).join('')}</div>` : ''}
+    </div>
+    <div class="stats">${stat('Points', cur.points)}${stat('Best today', r.best)}${stat('Games', r.attempts.length + (cur.darts.length ? 1 : 0))}</div>
+    ${lastGame ? `<div class="card center"><b>Game over: ${lastGame.points} pts</b> · ${survivalRating(lastGame.points)}<div class="muted small">Throw again for a new game, or tap Next.</div></div>`
+      : `<p class="muted small center">Single 1 · Double 2 · Treble 3. Miss the number and it's game over.</p>`}
+    ${ratingLegend}`;
+}
+
+function survivalPad(t) {
+  return miniPad([
+    { code: 'S' + t, label: `S${t}` },
+    { code: 'D' + t, label: `D${t}`, cls: 'q-d' },
+    { code: 'T' + t, label: `T${t}`, cls: 'q-t' },
+    { code: 'M', label: 'Miss', cls: 'q-miss' },
+  ]);
+}
+
+function survivalAfter(b, a) {
+  if (a.attempts.length > b.attempts.length) {
+    const g = a.attempts[a.attempts.length - 1];
+    toast(`Game over · ${g.points} pts · ${survivalRating(g.points)}`, g.points >= 15 ? 'good' : 'bad');
+  }
+}
+
+function singlesStep(stepKey) {
+  return {
+    view(s, r, a) {
+      const need = (a || analyzeHour(s)).need;
+      if (r.finished) {
+        return {
+          finished: true,
+          body: `<div class="hero"><div class="hero-s">All 20 done</div><div class="hero-v">✓</div></div>
+            <div class="card center">Finished in <b>${r.rounds.length}</b> rounds. Tap Next for the next drill.</div>`,
+          pad: miniPad([{ code: 'M', label: 'Done' }], true),
+        };
+      }
+      const cur = r.current;
+      return {
+        body: `
+          <div class="hero">
+            <div class="hero-s">Number ${r.idx + 1} of ${r.total} · big single only</div>
+            <div class="hero-v">${r.target}</div>
+          </div>
+          <div class="visit">${slots(cur.map((d) => (d === 'M' ? 'M' : d)))}</div>
+          <div class="progress"><div style="width:${(r.idx / r.total) * 100}%"></div></div>
+          <p class="muted small center">Need ${need} of 3 in the big single to go up. Fail and you go back one. Doubles, trebles and the small single don't count.</p>`,
+        pad: miniPad([
+          { code: 'S' + r.target, label: `✓ Big ${r.target}`, cls: 'q-hit' },
+          { code: 'M', label: '✗ Missed', cls: 'q-miss' },
+        ]),
+      };
+    },
+    after(b, a) {
+      if (a.rounds.length > b.rounds.length) {
+        const x = a.rounds[a.rounds.length - 1];
+        if (a.finished) toast('✓ All 20 done!', 'good');
+        else if (x.pass) toast(`✓ ${x.hits}/3 · up to ${a.target}`, 'good');
+        else toast(`✗ ${x.hits}/3 · ${a.target === x.target ? `stay on ${a.target}` : `back to ${a.target}`}`, 'bad');
+      }
+    },
+  };
+}
+
+const HOUR = {
+  warm: () => ({
+    body: `
+      <div class="hero"><div class="hero-s">Warm-up timer</div><div class="hero-v" data-timer></div></div>
+      <div class="route">${WARMUP_CYCLE.map((n) => `<span class="chip">${n}</span>`).join('<span class="muted">→</span>')}<span class="muted">↻</span></div>
+      <div class="card">
+        <p>Throw at the <b>20</b>, then <b>6</b>, <b>3</b>, <b>11</b> and the <b>bull</b>, then start again.</p>
+        <p>Once you hit the number (single, double or treble), switch to the next target.</p>
+        <p class="muted">Your score doesn't matter. This is just to warm up your arm and muscles and find your rhythm. Nothing to enter, just throw.</p>
+      </div>`,
+  }),
+  s20: (s, r) => ({ body: survivalView(r, ['20']), pad: survivalPad(20) }),
+  s201918: (s, r) => ({ body: survivalView(r, ['20', '19', '18']), pad: survivalPad(r.target) }),
+  s65: (s, r) => {
+    const cur = r.current;
+    const total = cur.reduce((x, d) => x + scoreOf(d), 0);
+    const recent = r.visits.slice(-12).map((v) => `<span class="pill ${v.ok ? 'ton' : 'bust'}">${v.score}</span>`).join('');
+    if (r.finished) {
+      return {
+        finished: true,
+        body: `<div class="hero"><div class="hero-s">10 visits done</div><div class="hero-v">${r.ok}/10</div></div>
+          <div class="recent">${recent}</div>
+          <div class="card center">${r.ok}/10 visits scored 65 or more.<br><button class="btn ghost" data-act="undo">⌫ Undo last dart</button></div>`,
+        pad: 'full',
+      };
+    }
+    return {
+      body: `
+        <div class="hero">
+          <div class="hero-s">${r.limit ? `Visit ${r.visits.length + 1} of ${r.limit}` : `Visit ${r.visits.length + 1}`} · score 65+</div>
+          <div class="hero-v">${total}</div>
+        </div>
+        <div class="visit">${slots(cur)}</div>
+        <div class="stats">${stat('65+ visits', `${r.ok}/${r.visits.length}`)}${stat('Rate', fmtPct(r.visits.length ? (r.ok / r.visits.length) * 100 : null))}</div>
+        <div class="recent">${recent}</div>`,
+      pad: 'full',
+      quick: [{ code: 'T20', label: 'T20', cls: 'q-t' }, { code: 'S20', label: 'S20' }, { code: 'S1', label: 'S1' }, { code: 'S5', label: 'S5' }],
+    };
+  },
+  singlesUp: (s, r, a) => singlesStep('singlesUp').view(s, r, a),
+  singlesDown: (s, r, a) => singlesStep('singlesDown').view(s, r, a),
+  singlesOddEven: (s, r, a) => singlesStep('singlesOddEven').view(s, r, a),
+  co41: (s, r) => {
+    const live = r.current;
+    const curDarts = live.current ? live.current.darts : [];
+    const route = checkoutRoute(live.remaining, 3 - curDarts.length);
+    const dots = r.results.slice(-15).map((x) => `<span class="dotx ${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span>`).join('');
+    return {
+      body: `
+        <div class="hero">
+          <div class="hero-s">Checkout ${r.target} · 3 darts</div>
+          <div class="hero-v">${live.remaining}</div>
+          <div class="route">${route ? `<span class="route-l">Route</span>${route.map(chip).join('')}` : `<span class="muted small">No finish left</span>`}</div>
+        </div>
+        <div class="visit">${slots(curDarts)}</div>
+        <div class="stats">${stat('Highest', r.best || '–')}${stat('Made', `${r.made}/${r.results.length}`)}${stat('To go', 60 - r.target + 1)}</div>
+        <div class="dots">${dots}</div>
+        <p class="muted small center">41 → 60, one visit each. Miss and you start again at 41.</p>`,
+      pad: 'full',
+    };
+  },
+  bullCo: (s, r) => {
+    const cur = r.current;
+    const left = r.target - cur.reduce((x, d) => x + scoreOf(d), 0);
+    const plan = bullSetup(r.target);
+    const dartNo = cur.length;
+    const hint = dartNo === 2
+      ? (left === 50 ? 'Now the bull to finish!' : 'Set-up missed: throw dart 3 at the bull anyway.')
+      : '';
+    const dots = r.results.slice(-15).map((x) => `<span class="dotx ${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span>`).join('');
+    return {
+      body: `
+        <div class="hero">
+          <div class="hero-s">Bull finish ${r.target} · dart ${Math.min(dartNo + 1, 3)} of 3</div>
+          <div class="hero-v">${left}</div>
+          <div class="route">${plan ? `<span class="route-l">Plan</span>${plan.map(chip).join('')}` : ''}</div>
+        </div>
+        <div class="visit">${slots(cur)}</div>
+        ${hint ? `<p class="center"><b>${hint}</b></p>` : ''}
+        <div class="stats">${stat('Highest', r.best || '–')}${stat('Made', `${r.made}/${r.results.length}`)}${stat('Bulls', r.bulls)}</div>
+        <div class="dots">${dots}</div>
+        <p class="muted small center">Hit and you go up 1, miss and you go down 1 (lowest 81). The last dart always goes at the bull.</p>`,
+      pad: 'full',
+    };
+  },
+  bullUp: (s, r) => ({
+    body: `
+      <div class="hero"><div class="hero-s">Bull-up · one dart in hand</div><div class="hero-v">${r.throws ? fmtPct(r.bullPct) : '–'}</div><div class="hero-s">bullseye</div></div>
+      <div class="stats">${stat('Throws', r.throws)}${stat('Bull', r.bull)}${stat('25', r.outer)}${stat('25 or bull', fmtPct(r.anyPct))}</div>
+      <div class="card"><p>Put two darts away. Throw one dart at the bull, fetch it, and throw again.</p><p class="muted">Practises the bull-up before a match: one dart, no second chance.</p></div>`,
+    pad: miniPad([
+      { code: 'D25', label: 'Bull', cls: 'q-d' },
+      { code: 'S25', label: '25' },
+      { code: 'M', label: 'Miss', cls: 'q-miss' },
+    ]),
+  }),
+};
+HOUR.s20.after = survivalAfter;
+HOUR.s201918.after = survivalAfter;
+HOUR.s65.after = (b, a) => {
+  if (a.visits.length > b.visits.length) {
+    const v = a.visits[a.visits.length - 1];
+    toast(`${v.score} ${v.ok ? '✓ 65+' : '✗ under 65'}`, v.ok ? 'good' : 'bad');
+  }
+};
+for (const k of ['singlesUp', 'singlesDown', 'singlesOddEven']) HOUR[k].after = singlesStep(k).after;
+HOUR.co41.after = (b, a) => {
+  if (a.results.length > b.results.length) {
+    const x = a.results[a.results.length - 1];
+    if (x.ok) toast(x.target === 60 ? '✓ 60 done! All the way: back to 41' : `✓ ${x.target} out · next ${a.target}`, 'good');
+    else toast(`✗ ${x.target} missed · back to 41`, 'bad');
+  }
+};
+HOUR.bullCo.after = (b, a) => {
+  if (a.results.length > b.results.length) {
+    const x = a.results[a.results.length - 1];
+    if (x.ok) toast(`✓ ${x.target} on the bull · next ${a.target}`, 'good');
+    else toast(`✗ ${x.target} missed · next ${a.target}`, 'bad');
+  }
+};
+
 // ---------- home ----------
 
 function home() {
@@ -937,6 +1324,11 @@ function statsView() {
           ${pb('Highest ladder finish', ever.bestLadder ?? '–')}
           ${pb('Chase the Dragon (classic)', ever.bestDragon ? `${ever.bestDragon} darts` : '–')}
           ${pb('Halve-It', ever.bestHalve ?? '–')}
+          ${pb('20s survival', ever.best20 != null ? `${ever.best20} pts · ${survivalRating(ever.best20)}` : '–')}
+          ${pb('20·19·18 survival', ever.best201918 != null ? `${ever.best201918} pts · ${survivalRating(ever.best201918)}` : '–')}
+          ${pb('Checkouts 41→60 (highest)', ever.bestCo41 ?? '–')}
+          ${pb('Bull finish (highest)', ever.bestBullCo ?? '–')}
+          ${pb('Bull-up (bull %)', fmtPct(ever.bestBullUp))}
           ${pb('180s all time', ever.t180)}
         </div>
 
@@ -1035,6 +1427,26 @@ function sessionView(id) {
     body = `<div class="stats">${stat('Darts', a.darts)}${stat('Hit rate', fmtPct(a.hitPct))}${stat('Progress', `${a.idx}/${a.total}`)}</div>
       <p class="muted small">${s.variant === 'full' ? 'Full: T1–T20' : 'Classic: T10–T20'}, then 25 and Bull.</p>
       <h2>Darts per target</h2>${table(['Target', 'Darts', 'Hit'], rows)}`;
+  } else if (s.type === 'hour') {
+    const h = a.steps;
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    const sing = (r, seq) => (r.finished ? `✓ all 20 in ${plural(r.rounds.length, 'round')}` : r.rounds.length ? `got to ${seq[Math.min(r.best, 19)]} · ${plural(r.rounds.length, 'round')}` : '–');
+    const surv = (r) => (r.attempts.length || r.current.darts.length ? `best ${r.best} (${survivalRating(r.best)}) · ${plural(r.attempts.length + (r.current.darts.length ? 1 : 0), 'game')}` : '–');
+    const rows = [
+      ['20s survival', surv(h.s20)],
+      ['20·19·18 survival', surv(h.s201918)],
+      ['65+ visits', h.s65.visits.length ? `${h.s65.ok}/${h.s65.visits.length} visits` : '–'],
+      ['Singles 1 → 20', sing(h.singlesUp, STEPS[4].seq)],
+      ['Singles 20 → 1', sing(h.singlesDown, STEPS[5].seq)],
+      ['Singles odds/evens', sing(h.singlesOddEven, STEPS[6].seq)],
+      ['Checkouts 41 → 60', h.co41.results.length ? `highest ${h.co41.best || '–'} · ${h.co41.made}/${h.co41.results.length} made${h.co41.completions ? ` · ${h.co41.completions}× all the way` : ''}` : '–'],
+      ['Bull finishes', h.bullCo.results.length ? `highest ${h.bullCo.best || '–'} · ${h.bullCo.made}/${h.bullCo.results.length} made` : '–'],
+      ['Bull-up', h.bullUp.throws ? `${h.bullUp.bull}/${h.bullUp.throws} bulls (${fmtPct(h.bullUp.bullPct)}) · 25 or bull ${fmtPct(h.bullUp.anyPct)}` : '–'],
+    ].map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+    const blockRows = BLOCKS.map((b) => `<tr><td>${b.title}</td><td>${fmtClock(blockElapsed(s.timers?.[b.key]))} / ${b.min}:00</td></tr>`).join('');
+    body = `<div class="stats">${stat('Time', `${Math.round(a.totalMs / 60000)} min`)}${stat('Darts', a.darts)}${stat('Level', (LEVELS.find(([v]) => v === s.level) || [, ''])[1])}</div>
+      <h2>Drills</h2>${table(['Drill', 'Result'], rows)}
+      <h2>Time per block</h2>${table(['Block', 'Time'], blockRows)}`;
   } else if (s.type === 'halve') {
     const rows = a.rounds.map((r) => `<tr><td>${r.round.label}</td><td>${r.darts.map(dartLabel).join(' ')}</td><td class="${r.halved ? 'down' : 'up'}">${r.halved ? '½' : '+' + r.gained}</td><td>${r.score}</td></tr>`).join('');
     body = `<div class="stats">${stat('Score', a.score)}${stat('Halved', `${a.halvings}×`)}${stat('Hit rate', fmtPct(a.hitPct))}</div>

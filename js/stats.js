@@ -1,6 +1,7 @@
 // Turns a stored session (a flat list of darts plus settings) into numbers.
 import { replayLeg, dartScore, mergeDbl, marksOn } from './core.js';
 import { replayMatch } from './bot.js';
+import { analyzeHour } from './hour.js';
 
 export const ATC_TARGETS = [...Array.from({ length: 20 }, (_, i) => i + 1), 25];
 export const BOB_TARGETS = ATC_TARGETS;
@@ -15,6 +16,7 @@ export const MODE_NAMES = {
   cricket: 'Cricket',
   dragon: 'Chase the Dragon',
   halve: 'Halve-It',
+  hour: '1-hour practice',
   checkout: 'Checkout practice',
   ladder: '121 ladder',
 };
@@ -323,7 +325,7 @@ function analyzeHalve(s) {
 const ANALYZERS = {
   x01: analyzeX01, bot: analyzeBot, treble: analyzeTreble, atc: analyzeAtc,
   bobs: analyzeBobs, cricket: analyzeCricket, checkout: analyzeCheckout, ladder: analyzeLadder,
-  dragon: analyzeDragon, halve: analyzeHalve,
+  dragon: analyzeDragon, halve: analyzeHalve, hour: analyzeHour,
 };
 
 export function analyze(s) {
@@ -345,6 +347,7 @@ export function headline(a) {
     case 'ladder': return `Reached ${a.target} · ${a.success}/${a.attempts.length}`;
     case 'dragon': return a.finished ? `Done in ${a.darts} darts` : `Reached ${a.target === 'S25' ? '25' : a.target === 'D25' ? 'Bull' : a.target} · ${a.darts} darts`;
     case 'halve': return a.finished ? `${a.score} pts · halved ${a.halvings}×` : `${a.score} pts after ${a.roundNo} rounds`;
+    case 'hour': return `${Math.round(a.totalMs / 60000)} min · 20s best ${a.steps.s20.best} · 41→60 best ${a.steps.co41.best || '–'}`;
     default: return '';
   }
 }
@@ -377,7 +380,7 @@ export function aggregate(sessions, sinceMs = 0) {
   let trebleHits = 0, trebleDarts = 0, coSuccess = 0, coAttempts = 0;
   let bestAvg = null, bestLeg = null, bestTreble = null, bestAtc = null, bestCheckoutPct = null;
   let bestBobs = null, bestLadder = null, bestCricket = null, bestMpr = null, botBeaten = null;
-  let bestDragon = null, bestHalve = null;
+  let bestDragon = null, bestHalve = null, best20 = null, best201918 = null, bestCo41 = null, bestBullCo = null, bestBullUp = null;
 
   for (const a of list) {
     const s = a.session;
@@ -414,6 +417,14 @@ export function aggregate(sessions, sinceMs = 0) {
     if (a.type === 'bobs' && a.finished && (bestBobs === null || a.score > bestBobs)) bestBobs = a.score;
     if (a.type === 'dragon' && a.finished && s.variant !== 'full' && (bestDragon === null || a.darts < bestDragon)) bestDragon = a.darts;
     if (a.type === 'halve' && a.finished && (bestHalve === null || a.score > bestHalve)) bestHalve = a.score;
+    if (a.type === 'hour') {
+      const h = a.steps;
+      best20 = Math.max(best20 ?? 0, h.s20.best);
+      best201918 = Math.max(best201918 ?? 0, h.s201918.best);
+      if (h.co41.best) bestCo41 = Math.max(bestCo41 ?? 0, h.co41.best);
+      if (h.bullCo.best) bestBullCo = Math.max(bestBullCo ?? 0, h.bullCo.best);
+      if (h.bullUp.throws >= 20) bestBullUp = Math.max(bestBullUp ?? 0, h.bullUp.bullPct);
+    }
     if (a.type === 'cricket' && a.finished) {
       if (bestCricket === null || a.darts < bestCricket) bestCricket = a.darts;
       if (bestMpr === null || a.mpr > bestMpr) bestMpr = a.mpr;
@@ -427,5 +438,6 @@ export function aggregate(sessions, sinceMs = 0) {
     checkoutPct: coAttempts ? (coSuccess / coAttempts) * 100 : null,
     t180, t140, t100, highCheckout: high,
     bestAvg, bestLeg, bestTreble, bestAtc, bestCheckoutPct, bestBobs, bestLadder, bestCricket, bestMpr, botBeaten, bestDragon, bestHalve,
+    best20, best201918, bestCo41, bestBullCo, bestBullUp,
   };
 }

@@ -278,3 +278,24 @@ p { margin: .4rem 0; }
 .tr.half { background: color-mix(in oklab, var(--red) 30%, var(--surface)); color: var(--text); }
 .tr.now { box-shadow: inset 0 0 0 1.5px var(--text); color: var(--text); }
 .hero-v.hero-words { font-size: clamp(2rem, 10vw, 2.8rem); padding: .4rem 0; }
+
+/* ---------- 1-hour practice ---------- */
+.htop { padding: 0 1rem .4rem; display: grid; gap: .45rem; }
+.hstrip { display: flex; gap: 3px; }
+.hb { height: 18px; border-radius: 5px; background: var(--surface); display: grid; place-items: center; overflow: hidden; min-width: 0; }
+.hb span { font-size: .6rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 3px; }
+.hb.done { background: #1d3a2a; }
+.hb.done span { color: var(--green); }
+.hb.now { background: var(--accent); }
+.hb.now span { color: var(--accent-ink); font-weight: 700; }
+.hrow { display: flex; align-items: center; gap: .6rem; }
+.hinfo { flex: 1; min-width: 0; }
+.htitle { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hclock { font-size: 1.6rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.hclock.over, .hero-v.over { color: var(--gold); }
+.hdone { background: #3a3215; color: var(--gold); border-radius: 10px; padding: .45rem .7rem; font-size: .85rem; font-weight: 600; }
+.hnav { display: flex; justify-content: space-between; gap: .5rem; }
+.hnav .text-btn:disabled { opacity: .35; }
+.hnav .go-on { background: var(--accent); color: var(--accent-ink); font-weight: 700; }
+.chip-now { background: var(--accent); color: var(--accent-ink); }
+.pad .k.big { min-height: 72px; font-size: 1.2rem; }
