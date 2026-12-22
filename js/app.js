@@ -1,4 +1,5 @@
-import { dartLabel, checkoutRoute, isCheckable, replayLeg } from './core.js';
+import { dartLabel, dartScore, checkoutRoute, isCheckable, replayLeg, isTyped } from './core.js';
+import { getInputMode, setInputMode, readScore, bustVisit, checkoutVisit, popEntry } from './input.js';
 import * as store from './store.js';
 import { BLOCKS, STEPS, LEVELS, WARMUP_CYCLE, survivalRating, bullSetup, blockElapsed, analyzeHour } from './hour.js';
 import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, HALVE_ROUNDS, halvePoints } from './stats.js';
@@ -9,6 +10,8 @@ import { BOT_LEVELS, sigmaFor } from './bot.js';
 const app = document.getElementById('app');
 let actions = {};
 let mod = 'S'; // dart pad modifier: S / D / T
+let typed = ''; // score being typed on the score pad
+let askDarts = null; // { score, options } while asking how many darts a checkout took
 let wakeLock = null;
 let inPlay = false;
 let cleanup = null; // runs when leaving a screen (the 1-hour session pauses its timer)
@@ -68,6 +71,13 @@ function slots(darts, dim = false) {
   return `<div class="slots ${dim ? 'dim' : ''}">${cells.join('')}</div>`;
 }
 
+/** Dart slots, or a plain label when the visit was typed as a score. */
+function visitSlots(darts, dim = false) {
+  if (darts.some(isTyped)) return '<span class="muted small">Last visit</span>';
+  if (!darts.length && getInputMode() === 'score') return '';
+  return slots(darts, dim);
+}
+
 /** Current visit (or the last finished one, dimmed) for drills that go in threes. */
 function visitOf(darts) {
   const len = darts.length;
@@ -77,7 +87,7 @@ function visitOf(darts) {
   return { cur, last, shown: cur.length ? cur : last || [], dim: !cur.length && !!last };
 }
 
-const scoreOf = (code) => (code === 'M' ? 0 : Number(code.slice(1)) * (code[0] === 'T' ? 3 : code[0] === 'D' ? 2 : 1));
+const scoreOf = dartScore;
 const dblName = (t) => (t === 25 ? 'Bull' : 'D' + t);
 const fmtClock = (ms) => {
   const sec = Math.max(0, Math.round(ms / 1000));
@@ -98,7 +108,7 @@ window.addEventListener('hashchange', route);
 function route() {
   const [a, b] = location.hash.replace(/^#\/?/, '').split('/');
   actions = {};
-  mod = 'S';
+  resetInput();
   inPlay = false;
   if (cleanup) { cleanup(); cleanup = null; }
   releaseWake();
@@ -298,7 +308,7 @@ function setupView(mode) {
 
 // ---------- dart pad ----------
 
-function padHTML(locked, quick = []) {
+function padHTML(locked, quick = [], top = '') {
   const dis = locked ? 'disabled' : '';
   const prefix = mod === 'S' ? '' : mod;
   const nums = Array.from({ length: 20 }, (_, i) => i + 1)
@@ -308,6 +318,7 @@ function padHTML(locked, quick = []) {
     ? `<div class="quick q${quick.length}">${quick.map((b) => `<button class="k q ${b.cls || ''}" data-act="dart" data-code="${b.code}" ${dis}>${b.label}</button>`).join('')}</div>`
     : '';
   return `<div class="pad mod-${mod}">
+    ${top}
     ${q}
     <div class="mods">
       <button class="k mod mod-d ${mod === 'D' ? 'on' : ''}" data-act="mod" data-m="D" ${dis}>Double</button>
@@ -321,6 +332,88 @@ function padHTML(locked, quick = []) {
       <button class="k miss" data-act="dart" data-code="M" ${dis}>Miss</button>
     </div>
   </div>`;
+}
+
+// ---------- score pad ----------
+
+const QUICK_SCORES = [26, 41, 45, 60, 85, 100];
+
+function resetInput() {
+  mod = 'S';
+  typed = '';
+  askDarts = null;
+}
+
+/**
+ * The pad for screens where a whole visit can be typed.
+ * entry = { left: score still needed or null, mid: visit already started dart by dart }
+ */
+function entryPad(entry, locked, quick = []) {
+  if (!entry) return padHTML(locked, quick);
+  const score = getInputMode() === 'score' && !entry.mid;
+  const dis = locked ? 'disabled' : '';
+  const toggle = `<div class="seg in-mode">
+    <button class="seg-b ${score ? 'on' : ''}" data-act="inMode" data-m="score" ${dis}>Score</button>
+    <button class="seg-b ${score ? '' : 'on'}" data-act="inMode" data-m="darts" ${dis}>Dart by dart</button>
+  </div>`;
+  if (!score) return padHTML(locked, quick, toggle);
+  if (askDarts) {
+    return `<div class="pad">
+      <div class="ask">Checked out ${askDarts.score}! With how many darts?</div>
+      <div class="quick q${askDarts.options.length}">${askDarts.options.map((n) => `<button class="k q big q-hit" data-act="fin" data-n="${n}">${n}</button>`).join('')}</div>
+      <button class="k undo" data-act="finCancel">Cancel</button>
+    </div>`;
+  }
+  const key = (n) => `<button class="k" data-act="key" data-n="${n}" ${dis}>${n}</button>`;
+  return `<div class="pad">
+    ${toggle}
+    <div class="typed-row">
+      <div class="typed ${typed ? '' : 'empty'}" aria-live="polite">${typed || 'Visit score'}</div>
+      <button class="k undo" data-act="undo" ${dis}>Undo</button>
+    </div>
+    <div class="quick q6">${QUICK_SCORES.map((n) => `<button class="k q-s" data-act="quickScore" data-n="${n}" ${dis}>${n}</button>`).join('')}</div>
+    <div class="keys">
+      ${[1, 2, 3].map(key).join('')}<button class="k undo" data-act="back" aria-label="Delete digit" ${dis}>⌫</button>
+      ${[4, 5, 6].map(key).join('')}<button class="k miss" data-act="bust" ${locked || entry.left == null ? 'disabled' : ''}>Bust</button>
+      ${[7, 8, 9].map(key).join('')}<button class="k enter" data-act="enter" ${dis}>OK</button>
+      <button class="k zero" data-act="key" data-n="0" ${dis}>0</button>
+    </div>
+  </div>`;
+}
+
+/** Button handlers for entryPad. `add` stores dart codes and re-renders. */
+function entryActions(getEntry, add, render) {
+  const submit = (score) => {
+    const entry = getEntry();
+    if (!entry || entry.mid) return;
+    const r = readScore(score, entry.left);
+    if (r.error) { typed = ''; toast(r.error, 'bad'); return render(); }
+    if (r.codes) return add(r.codes);
+    if (r.finish.length === 1) return add(checkoutVisit(score, r.finish[0]));
+    askDarts = { score, options: r.finish };
+    render();
+  };
+  return {
+    inMode: (d) => {
+      if (d.m === 'score' && getEntry()?.mid) return toast('Finish this visit first');
+      setInputMode(d.m);
+      resetInput();
+      render();
+    },
+    key: (d) => {
+      const next = String(Number(typed + d.n));
+      if (Number(next) > 180) return toast('The most you can score is 180', 'bad');
+      typed = next;
+      haptic(6);
+      render();
+    },
+    back: () => { typed = typed.slice(0, -1); render(); },
+    enter: () => (typed === '' ? toast('Type your score first') : submit(Number(typed))),
+    quickScore: (d) => submit(Number(d.n)),
+    bust: () => add(bustVisit()),
+    fin: (d) => add(checkoutVisit(askDarts.score, Number(d.n))),
+    finCancel: () => { askDarts = null; typed = ''; render(); },
+  };
 }
 
 // ---------- play screens ----------
@@ -343,16 +436,17 @@ function playView(mode) {
       <main class="play-main">
         ${v.body}
       </main>
-      ${padHTML(!!v.overlay, v.quick || [])}
+      ${entryPad(v.entry, !!v.overlay, v.quick)}
       ${v.overlay ? `<div class="overlay"><div class="sheet">${v.overlay}</div></div>` : ''}
     </div>`;
   };
 
-  const throwDart = (code) => {
+  const throwDart = (code) => addDarts([code]);
+  const addDarts = (codes) => {
     const before = analyze(s);
     if (P.view(s, before).overlay) return;
-    s.darts.push(code);
-    mod = 'S';
+    s.darts.push(...codes);
+    resetInput();
     const after = analyze(s);
     P.sync?.(s, after);
     store.saveSession(s);
@@ -372,7 +466,8 @@ function playView(mode) {
     dart: (d) => throwDart(d.code),
     undo: () => {
       if (!s.darts.length) return;
-      s.darts.pop();
+      popEntry(s.darts);
+      resetInput();
       P.undo?.(s, analyze(s));
       store.saveSession(s);
       haptic(6);
@@ -389,6 +484,7 @@ function playView(mode) {
       createSession(mode, setupValues(mode));
       route();
     },
+    ...entryActions(() => P.view(s, analyze(s)).entry, addDarts, render),
     ...(P.actions ? P.actions(s, render) : {}),
   };
   render();
@@ -399,7 +495,7 @@ function finishedOverlay(title, statsHtml, extra = '') {
   return `<h2>${title}</h2>
     <div class="stats">${statsHtml}</div>
     ${extra}
-    <div class="actions">${buttons}<button class="btn ghost" data-act="undo">⌫ Undo last dart</button></div>`;
+    <div class="actions">${buttons}<button class="btn ghost" data-act="undo">⌫ Undo last entry</button></div>`;
 }
 
 function previousBest(s, pick, better) {
@@ -425,8 +521,8 @@ function finishBody(cur, top) {
       <div class="route">${route ? `<span class="route-l">Route</span>${route.map(chip).join('')}` : `<span class="muted small">No checkout with ${left} dart${left === 1 ? '' : 's'}</span>`}</div>
     </div>
     <div class="visit">
-      ${slots(curDarts.length ? curDarts : last ? last.darts : [], !curDarts.length && !!last)}
-      <div class="visit-total">${last && !curDarts.length && last.bust ? 'Bust' : ''}</div>
+      ${visitSlots(curDarts.length ? curDarts : last ? last.darts : [], !curDarts.length && !!last)}
+      <div class="visit-total">${last && !curDarts.length ? (last.bust ? 'Bust' : last.darts.some(isTyped) ? last.scored : '') : ''}</div>
     </div>`;
 }
 
@@ -468,17 +564,18 @@ const PLAY = {
           <div class="actions">
             <button class="btn primary" data-act="nextLeg">Next leg</button>
             <button class="btn" data-act="done">Finish session</button>
-            <button class="btn ghost" data-act="undo">⌫ Undo last dart</button>
+            <button class="btn ghost" data-act="undo">⌫ Undo last entry</button>
           </div>`;
       }
 
       return {
+        entry: { left: leg.remaining, mid: cur.length > 0 },
         title: `${s.start} · Leg ${pending ? legs.length - 1 : legs.length}`,
         overlay,
         body: `
           <div class="hero"><div class="hero-v">${leg.remaining}</div>${routeHtml}</div>
           <div class="visit">
-            ${slots(cur.length ? cur : last ? last.darts : [], !cur.length && !!last)}
+            ${visitSlots(cur.length ? cur : last ? last.darts : [], !cur.length && !!last)}
             <div class="visit-total">${visitTotal == null ? '' : last && !cur.length && last.bust ? 'Bust' : visitTotal}</div>
           </div>
           <div class="stats">
@@ -521,7 +618,7 @@ const PLAY = {
         overlay = `<h2>${won ? `You won leg ${ack + 1} 🎉` : `Bot won leg ${ack + 1}`}</h2>
           <div class="stats">${stat('Your darts', d)}${stat('Your leg avg', fmtNum(d ? (p / d) * 3 : null))}${stat(won ? 'Your checkout' : 'Bot checkout', fin.start)}</div>
           <div class="score-line">You <b>${uw}</b> – <b>${bw}</b> Bot</div>
-          <div class="actions"><button class="btn primary" data-act="ackLeg">Next leg</button><button class="btn ghost" data-act="undo">⌫ Undo last dart</button></div>`;
+          <div class="actions"><button class="btn primary" data-act="ackLeg">Next leg</button><button class="btn ghost" data-act="undo">⌫ Undo last entry</button></div>`;
       }
 
       const leg = legs[legs.length - 1];
@@ -532,6 +629,7 @@ const PLAY = {
       const live = leg.userLive ?? leg.userRem;
       const route = !m.over && live <= 170 ? checkoutRoute(live, left) : null;
       return {
+        entry: { left: live, mid: cur.length > 0 },
         title: `Vs bot ${s.level} · Leg ${legs.length}`,
         overlay,
         body: `
@@ -542,7 +640,7 @@ const PLAY = {
           <div class="route">${route ? `<span class="route-l">Checkout</span>${route.map(chip).join('')}` : ''}</div>
           <div class="botline">${lastBot ? `<span class="muted">Bot threw</span> ${lastBot.darts.map(chip).join('')} <b>${lastBot.bust ? 'Bust' : lastBot.scored}</b>` : `<span class="muted small">${leg.userStarts ? 'You throw first this leg' : ''}</span>`}</div>
           <div class="visit">
-            ${slots(cur.length ? cur : lastUser ? lastUser.darts : [], !cur.length && !!lastUser)}
+            ${visitSlots(cur.length ? cur : lastUser ? lastUser.darts : [], !cur.length && !!lastUser)}
             <div class="visit-total">${cur.length ? cur.reduce((n, d) => n + scoreOf(d), 0) : lastUser ? (lastUser.bust ? 'Bust' : lastUser.scored) : ''}</div>
           </div>
           <div class="stats">${stat('Your avg', fmtNum(a.avg3))}${stat('Bot avg', fmtNum(a.botAvg))}${stat('Doubles', a.dblA ? `${a.dblH}/${a.dblA}` : '–')}</div>`,
@@ -695,6 +793,7 @@ const PLAY = {
       const target = s.targets[idx];
       const cur = a.current || replayLeg(target, [], 3);
       return {
+        entry: { left: cur.remaining, mid: !!cur.current },
         title: `Checkout ${idx + 1} / ${total}`,
         body: `${finishBody(cur, `Finish ${target}`)}
           <div class="stats">${stat('Checked out', `${a.success}/${idx}`)}${stat('Success', fmtPct(a.successPct))}${stat('Doubles', a.dblA ? `${a.dblH}/${a.dblA}` : '–')}</div>
@@ -724,6 +823,7 @@ const PLAY = {
       }
       const cur = a.current || replayLeg(a.target, [], 3);
       return {
+        entry: { left: cur.remaining, mid: !!cur.current },
         title: `Ladder ${idx + 1} / ${s.count}`,
         body: `${finishBody(cur, `Target ${a.target}`)}
           <div class="stats">${stat('Target', a.target)}${stat('Best', a.best || '–')}${stat('Checked out', `${a.success}/${idx}`)}</div>
@@ -936,7 +1036,7 @@ function hourView() {
         </div>
       </div>
       <main class="play-main">${v.body}</main>
-      ${v.pad === 'full' ? padHTML(!!v.finished, v.quick || []) : v.pad || ''}
+      ${v.pad === 'full' ? entryPad(v.entry, !!v.finished, v.quick) : v.pad || ''}
     </div>`;
     paintTimer();
   };
@@ -949,7 +1049,7 @@ function hourView() {
       stopTimer(s, oldBlock);
       if (!s.paused) startTimer(s, block().key);
     }
-    mod = 'S';
+    resetInput();
     store.saveSession(s);
     render();
     window.scrollTo(0, 0);
@@ -962,13 +1062,14 @@ function hourView() {
     go(s.darts.length || Object.values(s.timers).some((t) => t.elapsed > 60000) ? `#/session/${s.id}` : '#/');
   };
 
-  const throwDart = (code) => {
+  const throwDart = (code) => addDarts([code]);
+  const addDarts = (codes) => {
     const st = step();
     const before = analyzeHour(s).steps[st.key];
     if (HOUR[st.key](s, before).finished) return;
-    part().push(code);
+    part().push(...codes);
     rebuild();
-    mod = 'S';
+    resetInput();
     store.saveSession(s);
     haptic();
     HOUR[st.key].after?.(before, analyzeHour(s).steps[st.key], s);
@@ -982,12 +1083,14 @@ function hourView() {
     undo: () => {
       const p = part();
       if (!p.length) return;
-      p.pop();
+      popEntry(p);
+      resetInput();
       rebuild();
       store.saveSession(s);
       haptic(6);
       render();
     },
+    ...entryActions(() => HOUR[step().key](s, analyzeHour(s).steps[step().key]).entry, addDarts, render),
     pause: () => {
       s.paused = !s.paused;
       if (s.paused) stopTimer(s, block().key); else startTimer(s, block().key);
@@ -1099,7 +1202,7 @@ const HOUR = {
         finished: true,
         body: `<div class="hero"><div class="hero-s">10 visits done</div><div class="hero-v">${r.ok}/10</div></div>
           <div class="recent">${recent}</div>
-          <div class="card center">${r.ok}/10 visits scored 65 or more.<br><button class="btn ghost" data-act="undo">⌫ Undo last dart</button></div>`,
+          <div class="card center">${r.ok}/10 visits scored 65 or more.<br><button class="btn ghost" data-act="undo">⌫ Undo last entry</button></div>`,
         pad: 'full',
       };
     }
@@ -1107,12 +1210,13 @@ const HOUR = {
       body: `
         <div class="hero">
           <div class="hero-s">${r.limit ? `Visit ${r.visits.length + 1} of ${r.limit}` : `Visit ${r.visits.length + 1}`} · score 65+</div>
-          <div class="hero-v">${total}</div>
+          <div class="hero-v">${cur.length ? total : r.visits.length ? r.visits[r.visits.length - 1].score : '–'}</div>
         </div>
-        <div class="visit">${slots(cur)}</div>
+        <div class="visit">${visitSlots(cur)}</div>
         <div class="stats">${stat('65+ visits', `${r.ok}/${r.visits.length}`)}${stat('Rate', fmtPct(r.visits.length ? (r.ok / r.visits.length) * 100 : null))}</div>
         <div class="recent">${recent}</div>`,
       pad: 'full',
+      entry: { left: null, mid: cur.length > 0 },
       quick: [{ code: 'T20', label: 'T20', cls: 'q-t' }, { code: 'S20', label: 'S20' }, { code: 'S1', label: 'S1' }, { code: 'S5', label: 'S5' }],
     };
   },
@@ -1131,11 +1235,12 @@ const HOUR = {
           <div class="hero-v">${live.remaining}</div>
           <div class="route">${route ? `<span class="route-l">Route</span>${route.map(chip).join('')}` : `<span class="muted small">No finish left</span>`}</div>
         </div>
-        <div class="visit">${slots(curDarts)}</div>
+        <div class="visit">${visitSlots(curDarts)}</div>
         <div class="stats">${stat('Highest', r.best || '–')}${stat('Made', `${r.made}/${r.results.length}`)}${stat('To go', 60 - r.target + 1)}</div>
         <div class="dots">${dots}</div>
         <p class="muted small center">41 → 60, one visit each. Miss and you start again at 41.</p>`,
       pad: 'full',
+      entry: { left: live.remaining, mid: curDarts.length > 0 },
     };
   },
   bullCo: (s, r) => {

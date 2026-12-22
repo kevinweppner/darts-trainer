@@ -1,5 +1,5 @@
 // Turns a stored session (a flat list of darts plus settings) into numbers.
-import { replayLeg, dartScore, mergeDbl, marksOn } from './core.js';
+import { replayLeg, dartScore, mergeDbl, marksOn, isTyped } from './core.js';
 import { replayMatch } from './bot.js';
 import { analyzeHour } from './hour.js';
 
@@ -386,7 +386,7 @@ export function aggregate(sessions, sinceMs = 0) {
     const s = a.session;
     totalDarts += s.darts.length;
     days.add(dayKey(s.date));
-    for (const d of s.darts) heat[d] = (heat[d] || 0) + 1;
+    for (const d of s.darts) if (!isTyped(d)) heat[d] = (heat[d] || 0) + 1;
     if (a.dbl) mergeDbl(dbl, a.dbl);
 
     if (a.type === 'x01' || a.type === 'bot') {

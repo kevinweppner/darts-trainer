@@ -1,6 +1,6 @@
 // Offline support. When online, always load the newest files (and keep a copy);
 // when offline, use the saved copy. Bump VERSION when you change files.
-const VERSION = 'darts-v7';
+const VERSION = 'darts-v8';
 const FILES = [
   './',
   'index.html',
@@ -14,6 +14,7 @@ const FILES = [
   'js/bot.js',
   'js/board.js',
   'js/hour.js',
+  'js/input.js',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/maskable-512.png',

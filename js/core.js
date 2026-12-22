@@ -1,9 +1,14 @@
 // Core darts logic: dart codes, scoring, leg replay and checkout routes.
 // A dart is stored as a short code: "S20", "D16", "T19", "S25" (outer bull),
 // "D25" (bullseye, counts as a double) or "M" (miss).
+// Codes starting with "P" come from a typed visit score, see input.js.
+
+/** Part of a visit typed as one score, so the separate darts are unknown. */
+export const isTyped = (code) => code[0] === 'P';
 
 export function dartScore(code) {
-  if (code === 'M') return 0;
+  if (code === 'M' || code === 'P-' || code === 'PB') return 0;
+  if (code.startsWith('PC')) return Number(code.slice(2));
   const n = Number(code.slice(1));
   const mult = code[0] === 'T' ? 3 : code[0] === 'D' ? 2 : 1;
   return n * mult;
@@ -51,7 +56,7 @@ export function replayLeg(start, darts, maxVisits = Infinity) {
     if (finished || visits.length >= maxVisits) break;
     if (!current) current = { start: remaining, darts: [], bust: false, checkout: false };
 
-    const target = doubleFor(remaining);
+    const target = isTyped(d) ? null : doubleFor(remaining); // unknown darts don't count at doubles
     if (target) {
       const rec = (dbl[target] ||= { a: 0, h: 0 });
       rec.a++;
@@ -61,11 +66,11 @@ export function replayLeg(start, darts, maxVisits = Infinity) {
     current.darts.push(d);
     used++;
     const after = remaining - dartScore(d);
-    if (after === 0 && isDouble(d)) {
+    if (after === 0 && (isDouble(d) || d.startsWith('PC'))) {
       remaining = 0;
       finished = true;
       current.checkout = true;
-    } else if (after <= 1) {
+    } else if (after <= 1 || d === 'PB') {
       current.bust = true;
       remaining = current.start;
     } else {
