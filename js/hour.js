@@ -196,3 +196,67 @@ export function analyzeHour(s) {
     finished: !!s.done || (s.step || 0) >= STEPS.length,
   };
 }
+
+// ---------- comparing sessions ----------
+
+const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const pct = (n, of) => (of ? (n / of) * 100 : null);
+const games = (r) => [...r.attempts, ...(r.current.darts.length ? [r.current] : [])].map((a) => a.points);
+const bestGame = (r) => (games(r).length ? r.best : null);
+// Share of darts in the big single, so sessions on different levels still compare fairly.
+const singlesPct = (r) => pct(r.rounds.reduce((n, x) => n + x.hits, 0), r.rounds.length * 3);
+const highest = (r) => (r.results.length ? r.best : null); // 0 = tried, none made
+
+/** The numbers two sessions are compared on. Higher is better for all; null = not played. */
+export const METRICS = [
+  { block: 'scoring', label: '20s survival: best', get: (h) => bestGame(h.s20) },
+  { block: 'scoring', label: '20s survival: average', dp: 1, get: (h) => mean(games(h.s20)) },
+  { block: 'scoring', label: '20·19·18: best', get: (h) => bestGame(h.s201918) },
+  { block: 'scoring', label: '20·19·18: average', dp: 1, get: (h) => mean(games(h.s201918)) },
+  { block: 'scoring', label: '65+ visits', unit: '%', get: (h) => pct(h.s65.ok, h.s65.visits.length) },
+  { block: 'singles', label: '1 → 20 hit rate', unit: '%', get: (h) => singlesPct(h.singlesUp) },
+  { block: 'singles', label: '20 → 1 hit rate', unit: '%', get: (h) => singlesPct(h.singlesDown) },
+  { block: 'singles', label: 'Odds/evens hit rate', unit: '%', get: (h) => singlesPct(h.singlesOddEven) },
+  { block: 'checkout', label: 'Highest checkout', highest: true, get: (h) => highest(h.co41) },
+  { block: 'checkout', label: 'Checkouts made', unit: '%', get: (h) => pct(h.co41.made, h.co41.results.length) },
+  { block: 'bull', label: 'Highest bull finish', highest: true, get: (h) => highest(h.bullCo) },
+  { block: 'bull', label: 'Bull finishes made', unit: '%', get: (h) => pct(h.bullCo.made, h.bullCo.results.length) },
+  { block: 'bull', label: 'Bull-up: bull', unit: '%', get: (h) => h.bullUp.bullPct },
+  { block: 'bull', label: 'Bull-up: 25 or bull', unit: '%', get: (h) => h.bullUp.anyPct },
+];
+
+const roundTo = (v, dp) => Math.round(v * 10 ** dp) / 10 ** dp;
+
+/** Compares on the rounded numbers shown on screen, so equal-looking values count as the same. */
+function versus(now, ref, dp) {
+  if (ref == null) return null;
+  const value = roundTo(ref, dp);
+  if (now == null) return { value, diff: null, result: null };
+  const diff = roundTo(roundTo(now, dp) - value, dp);
+  return { value, diff, result: diff > 0 ? 'better' : diff < 0 ? 'worse' : 'same' };
+}
+
+/** A session against the one before it and the average of all sessions before it. */
+export function compareHour(s, sessions) {
+  const earlier = sessions
+    .filter((x) => x.type === 'hour' && x.id !== s.id && x.darts.length && x.date < s.date)
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
+  const now = analyzeHour(s).steps;
+  const past = earlier.map((x) => analyzeHour(x).steps);
+  const rows = METRICS.map((m) => {
+    const dp = m.dp || 0;
+    const value = m.get(now);
+    const olds = past.map(m.get);
+    let played = olds.filter((v) => v != null);
+    // "None made" has no height, so it would drag an average of heights down to nonsense.
+    if (m.highest && played.some((v) => v > 0)) played = played.filter((v) => v > 0);
+    return {
+      ...m,
+      value: value == null ? null : roundTo(value, dp),
+      prev: versus(value, olds.at(-1), dp),
+      avg: versus(value, mean(played), m.unit ? 0 : 1),
+    };
+  });
+  const tally = (k) => rows.reduce((t, r) => { if (r[k]?.result) t[r[k].result]++; return t; }, { better: 0, same: 0, worse: 0 });
+  return { rows, count: earlier.length, previous: earlier.at(-1) || null, vsPrev: tally('prev'), vsAvg: tally('avg') };
+}

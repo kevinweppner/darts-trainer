@@ -1,7 +1,7 @@
 import { dartLabel, dartScore, checkoutRoute, isCheckable, replayLeg, isTyped } from './core.js';
 import { getInputMode, setInputMode, readScore, bustVisit, checkoutVisit, popEntry } from './input.js';
 import * as store from './store.js';
-import { BLOCKS, STEPS, LEVELS, WARMUP_CYCLE, survivalRating, bullSetup, blockElapsed, analyzeHour } from './hour.js';
+import { BLOCKS, STEPS, LEVELS, WARMUP_CYCLE, survivalRating, bullSetup, blockElapsed, analyzeHour, compareHour } from './hour.js';
 import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, HALVE_ROUNDS, halvePoints } from './stats.js';
 import { lineChart } from './chart.js';
 import { heatmap } from './board.js';
@@ -116,6 +116,7 @@ function route() {
   if (!a) return home();
   if (a === 'stats') return statsView();
   if (a === 'session' && b) return sessionView(b);
+  if (a === 'compare' && b) return compareView(b);
   if (MODES[a]) return b === 'play' ? (a === 'hour' ? hourView() : playView(a)) : setupView(a);
   home();
 }
@@ -1059,7 +1060,7 @@ function hourView() {
     stopTimer(s, block().key);
     s.step = STEPS.length - 1;
     closeSession('hour', s);
-    go(s.darts.length || Object.values(s.timers).some((t) => t.elapsed > 60000) ? `#/session/${s.id}` : '#/');
+    go(s.darts.length ? `#/compare/${s.id}` : '#/');
   };
 
   const throwDart = (code) => addDarts([code]);
@@ -1302,6 +1303,52 @@ HOUR.bullCo.after = (b, a) => {
     else toast(`✗ ${x.target} missed · next ${a.target}`, 'bad');
   }
 };
+
+// ---------- 1-hour practice: comparison ----------
+
+function compareView(id) {
+  const s = store.getSession(id);
+  if (!s || s.type !== 'hour') return sessionView(id);
+  const c = compareHour(s, store.loadSessions());
+  const show = (r, v) => (v == null ? '–' : r.highest && v === 0 ? 'none' : `${v}${r.unit || ''}`);
+  const cell = (r, x) => {
+    if (!x) return '<td class="cmp">–</td>';
+    // The size of a jump from or to "none made" means nothing, so show only its direction.
+    const by = r.highest && (!r.value || !x.value) ? '' : ` ${Math.abs(x.diff)}${r.unit || ''}`;
+    const mark = { better: `▲${by}`, worse: `▼${by}`, same: 'same' }[x.result] || '–';
+    return `<td class="cmp ${x.result || ''}">${mark}<small>${show(r, x.value)}</small></td>`;
+  };
+  const tally = (label, t) => `<div class="stat"><div class="stat-l">${label}</div>
+    <div class="cmp-sum"><span class="cmp better">▲ ${t.better}</span><span class="cmp same">= ${t.same}</span><span class="cmp worse">▼ ${t.worse}</span></div></div>`;
+
+  const rows = BLOCKS.map((b) => {
+    const list = c.rows.filter((r) => r.block === b.key);
+    if (!list.length) return '';
+    return `<tr class="cmp-h"><th colspan="${c.count ? 4 : 2}">${b.title}</th></tr>` + list.map((r) =>
+      `<tr><td>${r.label}</td><td class="cmp now">${show(r, r.value)}</td>${c.count ? cell(r, r.prev) + cell(r, r.avg) : ''}</tr>`).join('');
+  }).join('');
+
+  const intro = c.count
+    ? `<div class="stats">${tally('vs previous', c.vsPrev)}${tally('vs average', c.vsAvg)}</div>
+       <p class="muted small center"><span class="cmp better">▲ better</span> · <span class="cmp same">= same</span> · <span class="cmp worse">▼ worse</span><br>Small numbers are your earlier results</p>`
+    : `<div class="card center">This is your first 1-hour practice. Next time you'll see here what got better.</div>`;
+  const foot = c.count
+    ? `<p class="muted small">Previous: ${fmtDate(c.previous.date)}. Average: ${c.count === 1 ? 'the 1 session' : `the ${c.count} sessions`} before this one. – means you didn't play that drill.</p>`
+    : '';
+
+  app.innerHTML = `${bar('Practice result')}
+    <main class="page">
+      <p class="muted">${fmtDate(s.date)} · ${s.darts.length} darts</p>
+      ${intro}
+      <table class="tbl cmp-tbl"><thead><tr><th>Drill</th><th>This</th>${c.count ? '<th>Previous</th><th>Average</th>' : ''}</tr></thead><tbody>${rows}</tbody></table>
+      ${foot}
+      <div class="actions">
+        <button class="btn primary" data-act="done">Done</button>
+        <button class="btn" data-act="details">Session details</button>
+      </div>
+    </main>`;
+  actions = { done: () => go('#/'), details: () => go(`#/session/${s.id}`) };
+}
 
 // ---------- home ----------
 
@@ -1567,12 +1614,14 @@ function sessionView(id) {
       <p class="muted">${fmtDate(s.date)} · ${s.darts.length} darts${s.done ? '' : ' · unfinished'}</p>
       ${body}
       <div class="actions">
+        ${s.type === 'hour' && s.darts.length ? '<button class="btn" data-act="compare">Compare with earlier sessions</button>' : ''}
         ${s.done ? '' : '<button class="btn primary" data-act="continue">Continue session</button>'}
         <button class="btn danger" data-act="delete">Delete session</button>
       </div>
     </main>`;
 
   actions = {
+    compare: () => go(`#/compare/${s.id}`),
     continue: () => { store.setActive(s.type, s.id); go(`#/${s.type}/play`); },
     delete: () => {
       if (!confirm('Delete this session permanently? This cannot be undone.')) return;

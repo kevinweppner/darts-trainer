@@ -313,3 +313,20 @@ p { margin: .4rem 0; }
 .keys .enter { grid-row: 3 / 5; grid-column: 4; background: var(--accent); color: var(--accent-ink); }
 .keys .zero { grid-column: 1 / 4; }
 .ask { text-align: center; font-weight: 700; padding: .5rem 0; }
+
+/* ---------- 1-hour practice: comparison ---------- */
+.cmp { white-space: nowrap; font-weight: 650; }
+.cmp.better { color: var(--green); }
+.cmp.same { color: #fff; }
+.cmp.worse { color: var(--red); }
+.cmp-sum { display: flex; justify-content: center; gap: .7rem; font-size: 1.1rem; margin-top: .25rem; font-variant-numeric: tabular-nums; }
+.cmp-tbl th, .cmp-tbl td { padding: .5rem .5rem; }
+.cmp-tbl td { font-size: .92rem; }
+.cmp-tbl th:not(:first-child), .cmp-tbl td:not(:first-child) { text-align: right; }
+.cmp-tbl td.cmp { color: var(--muted); }
+.cmp-tbl td.now { color: var(--text); font-weight: 800; }
+.cmp-tbl td.better { color: var(--green); }
+.cmp-tbl td.same { color: #fff; }
+.cmp-tbl td.worse { color: var(--red); }
+.cmp-tbl .cmp-h th { background: var(--surface-2); color: var(--text); font-weight: 700; }
+.cmp-tbl td small { display: block; color: var(--muted); font-weight: 500; font-size: .75rem; }
