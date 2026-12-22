@@ -5,7 +5,7 @@ import { BLOCKS, STEPS, LEVELS, WARMUP_CYCLE, survivalRating, bullSetup, blockEl
 import { analyze, aggregate, headline, fmtPct, fmtNum, MODE_NAMES, ATC_TARGETS, BOB_TARGETS, CRICKET_NUMS, bobValue, HALVE_ROUNDS, halvePoints } from './stats.js';
 import { lineChart } from './chart.js';
 import { heatmap } from './board.js';
-import { BOT_LEVELS, sigmaFor } from './bot.js';
+import { BOT_LEVELS } from './bot.js';
 
 const app = document.getElementById('app');
 let actions = {};
@@ -254,7 +254,7 @@ function createSession(mode, vals) {
   const s = { id: store.newId(), type: mode, date: new Date().toISOString(), darts: [], done: false };
   if (mode === 'x01') s.start = vals.start;
   if (mode === 'bot') {
-    Object.assign(s, { level: vals.level, start: vals.start, firstTo: vals.firstTo, sigma: sigmaFor(vals.level), seed: Math.floor(Math.random() * 2 ** 31), bot: [] });
+    Object.assign(s, { level: vals.level, start: vals.start, firstTo: vals.firstTo, seed: Math.floor(Math.random() * 2 ** 31), bot: [] });
   }
   if (mode === 'treble') { s.target = vals.target; s.visits = vals.visits; }
   if (mode === 'checkout') { s.range = vals.range; s.targets = makeTargets(vals.range, vals.count); }

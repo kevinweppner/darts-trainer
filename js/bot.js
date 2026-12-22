@@ -1,6 +1,8 @@
 // Bot opponent: throws simulated darts at a real board geometry.
-// Each level's spread (sigma, in mm) is calibrated so the bot's 501 match
-// average comes out at the level's number.
+// Each level has two spreads (sigma, in mm): one for scoring at trebles and one
+// for the careful darts at singles and doubles. They are calibrated together so
+// the 501 match average is the level's number and the first 9 darts are only a
+// little better than that, like a real player.
 import { BOARD_ORDER, dartScore, checkoutRoute, replayLeg, mergeDbl } from './core.js';
 
 export const BOT_LEVELS = [40, 45, 50, 55, 60, 65, 70, 75];
@@ -69,12 +71,13 @@ function chooseAim(rem, left) {
 }
 
 /** One bot visit from `rem`, with bust and double-out rules. */
-export function botVisit(rem, sigma, rng) {
+export function botVisit(rem, skill, rng) {
   const start = rem;
   const darts = [];
   let cur = rem;
   for (let i = 0; i < 3; i++) {
-    const d = throwAt(chooseAim(cur, 3 - i), sigma, rng);
+    const aim = chooseAim(cur, 3 - i);
+    const d = throwAt(aim, aim[0] === 'T' ? skill.score : skill.finish, rng);
     darts.push(d);
     const after = cur - dartScore(d);
     if (after === 0 && d[0] === 'D') return { start, darts, scored: start, checkout: true, bust: false, remaining: 0 };
@@ -84,36 +87,53 @@ export function botVisit(rem, sigma, rng) {
   return { start, darts, scored: start - cur, checkout: false, bust: false, remaining: cur };
 }
 
-function simulatedAverage(sigma, legs = 160) {
+/** Plays practice legs of 501: { avg, first9 }. */
+function simulate(skill, legs) {
   const rng = rng32(987654);
-  let darts = 0;
+  let darts = 0, f9Points = 0, f9Darts = 0;
   for (let i = 0; i < legs; i++) {
     let rem = 501;
     for (let v = 0; v < 80 && rem > 0; v++) {
-      const visit = botVisit(rem, sigma, rng);
+      const visit = botVisit(rem, skill, rng);
       darts += visit.darts.length;
+      if (v < 3) { f9Points += visit.scored; f9Darts += visit.darts.length; }
       rem = visit.remaining;
     }
   }
-  return (legs * 501 * 3) / darts;
+  return { avg: (legs * 501 * 3) / darts, first9: (f9Points / f9Darts) * 3 };
 }
 
-// Pre-calibrated with calibrateSigma() below (checked on 400 fresh legs each).
-const SIGMA = { 40: 20.97, 45: 18.26, 50: 16.61, 55: 14.99, 60: 13.57, 65: 12.19, 70: 11.06, 75: 10.24 };
+// Pre-calibrated with calibrateSkill() below.
+const SKILL = {
+  40: { score: 25.56, finish: 15.59 },
+  45: { score: 21.31, finish: 13.39 },
+  50: { score: 18.34, finish: 12.66 },
+  55: { score: 16.34, finish: 11.09 },
+  60: { score: 14.77, finish: 10.08 },
+  65: { score: 13.36, finish: 9.3 },
+  70: { score: 12.11, finish: 8.6 },
+  75: { score: 11.11, finish: 7.38 },
+};
 
-/** Spread (mm) that gives a 501 match average of `avg`. */
-export function sigmaFor(avg) {
-  return SIGMA[avg] ?? calibrateSigma(avg);
+/** Spreads (mm) for a level: { score, finish }. */
+export function skillFor(level) {
+  return SKILL[level] ?? calibrateSkill(level);
 }
 
-export function calibrateSigma(avg) {
-  let lo = 3, hi = 200;
-  for (let i = 0; i < 22; i++) {
-    const mid = (lo + hi) / 2;
-    if (simulatedAverage(mid) > avg) lo = mid;
-    else hi = mid;
-  }
-  return Math.round(((lo + hi) / 2) * 100) / 100;
+/** Finds the spreads that give this match average and first-9 average. */
+export function calibrateSkill(avg, first9 = avg * 1.1, legs = 4000) {
+  const solve = (tooGood) => {
+    let lo = 3, hi = 60;
+    for (let i = 0; i < 12; i++) {
+      const mid = (lo + hi) / 2;
+      if (tooGood(mid)) lo = mid;
+      else hi = mid;
+    }
+    return Math.round(((lo + hi) / 2) * 100) / 100;
+  };
+  const score = solve((x) => simulate({ score: x, finish: 12 }, legs).first9 > first9);
+  const finish = solve((x) => simulate({ score, finish: x }, legs).avg > avg);
+  return { score, finish };
 }
 
 /**
@@ -123,6 +143,7 @@ export function calibrateSigma(avg) {
  */
 export function replayMatch(s) {
   const stored = s.bot || [];
+  const skill = skillFor(s.level);
   const bots = [];
   let pos = 0;
   let userWins = 0, botWins = 0, botPoints = 0, botDarts = 0;
@@ -134,7 +155,7 @@ export function replayMatch(s) {
     if (i < stored.length) {
       v = replayBotDarts(rem, stored[i]);
     } else {
-      v = botVisit(rem, s.sigma, rng32((s.seed + Math.imul(i + 1, 2654435761)) >>> 0));
+      v = botVisit(rem, skill, rng32((s.seed + Math.imul(i + 1, 2654435761)) >>> 0));
     }
     bots.push(v.darts);
     return v;

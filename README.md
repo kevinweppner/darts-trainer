@@ -18,7 +18,7 @@ A personal darts training app that installs on an Android phone. It's a plain HT
 - **Stats**: progress charts, dartboard heatmap, hit rate on every double, bot record, personal bests, history, backup export/import
 
 ### How the bot works
-`js/bot.js` throws simulated darts at a real board layout with a random spread. The spread for each level is calibrated so the bot's 501 match average matches the level. The bot's visits are stored with each match, so your history never changes later.
+`js/bot.js` throws simulated darts at a real board layout with a random spread. Each level has one spread for scoring at trebles and a tighter one for singles and doubles. They are calibrated so the bot's 501 match average matches the level and its first 9 darts are only about 10% better than that. The bot's visits are stored with each match, so your history never changes later.
 
 All data stays on the phone (browser localStorage). Use **Stats → Export backup** now and then.
 
